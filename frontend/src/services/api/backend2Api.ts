@@ -148,7 +148,7 @@ export function toApiId(id: string): number {
   return n;
 }
 
-const money = (value: string | number | null | undefined): number => {
+export const money = (value: string | number | null | undefined): number => {
   const n = typeof value === 'number' ? value : Number(value ?? 0);
   return Number.isFinite(n) ? n : 0;
 };
@@ -170,7 +170,7 @@ function yesterdayYmd(): string {
   return toLocalYmd(d.toISOString());
 }
 
-function toCategory(category: string): ProductCategory {
+export function toCategory(category: string): ProductCategory {
   return (PRODUCT_CATEGORIES as string[]).includes(category)
     ? (category as ProductCategory)
     : 'Snacks and biscuits';

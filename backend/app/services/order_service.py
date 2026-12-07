@@ -12,6 +12,9 @@ from app.models.inventory import Inventory
 from app.models.inventory_transaction import InventoryTransaction
 from app.models.product import Product
 from app.models.pantry import Pantry
+from app.models.student import Student
+from app.services import inventory_service
+from app.services import offer_service
 
 
 # How long a student has to complete payment
@@ -28,6 +31,7 @@ def create_order(
     pantry_id: int,
     items: list,
     idempotency_key: str | None = None,
+    promo_code: str | None = None,
 ) -> Order:
     """
     Create an order and reserve the required inventory.
@@ -172,10 +176,12 @@ def create_order(
                     f"Product {product.name} is not available in this pantry"
                 )
 
-            if inventory.available_quantity < item.quantity:
+            # Expired units stay on the shelf until written off, but can't be sold.
+            sellable = inventory_service.sellable_quantity(db, inventory)
+            if sellable < item.quantity:
                 raise ValueError(
                     f"Insufficient stock for {product.name}. "
-                    f"Available: {inventory.available_quantity}"
+                    f"Available: {sellable}"
                 )
 
             unit_price = Decimal(inventory.selling_price).quantize(
@@ -217,9 +223,22 @@ def create_order(
         discount_amount = ZERO_AMOUNT
         tax_amount = ZERO_AMOUNT
 
+        # Promo codes are checked and priced on the server, never trusted from the client.
+        if promo_code and promo_code.strip():
+            student = db.get(Student, student_id)
+            check = offer_service.validate_promo(
+                db, user=student.user, pantry=pantry, code=promo_code, items=items,
+            )
+            if not check.valid:
+                raise ValueError(check.reason or "This promo code can't be used")
+            discount_amount = check.discount_amount
+
         total_amount = (
             subtotal - discount_amount + tax_amount
         ).quantize(Decimal("0.01"))
+
+        if total_amount <= 0:
+            raise ValueError("The order total must be more than zero")
 
         # Create order.
         order = Order(

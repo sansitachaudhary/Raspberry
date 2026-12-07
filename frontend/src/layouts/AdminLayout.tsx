@@ -12,6 +12,7 @@ import {
   Store,
   Tag,
   X,
+  QrCode,
 } from 'lucide-react';
 import { BrandLogo } from '@/components/common/BrandLogo';
 import { ApiStatusBanner } from '@/components/common/ApiStatusBanner';
@@ -27,6 +28,7 @@ const ADMIN_NAV = [
   { to: '/admin/products', label: 'Products', icon: Package },
   { to: '/admin/inventory', label: 'Inventory', icon: Boxes },
   { to: '/admin/orders', label: 'Orders', icon: ClipboardList },
+  { to: '/admin/pickup', label: 'Pickup', icon: QrCode },
   { to: '/admin/pantries', label: 'Pantries', icon: Store },
   { to: '/admin/offers', label: 'Offers', icon: Tag },
   { to: '/admin/settings', label: 'Settings', icon: Settings },

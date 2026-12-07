@@ -30,6 +30,10 @@ class Receipt(Base):
             "(redemption_status = 'void')",
             name="ck_receipt_redemption_consistency"
         ),
+        CheckConstraint(
+            "sequence_number > 0",
+            name="ck_receipt_sequence_positive"
+        ),
     )
 
     receipt_id = Column(Integer, primary_key=True, index=True)
@@ -43,6 +47,13 @@ class Receipt(Base):
 
     receipt_number = Column(
         String(100),
+        nullable=False,
+        unique=True
+    )
+
+    # Gap-free running number behind receipt_number (RCPT-000001 -> 1).
+    sequence_number = Column(
+        Integer,
         nullable=False,
         unique=True
     )

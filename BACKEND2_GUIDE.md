@@ -197,7 +197,7 @@ There are 13 tests, covering scanning, stock-in, expired stock, adjustments, rec
 
 ## Running the frontend against this backend (API mode)
 
-The frontend has two modes. `mock` (the default) uses the demo data in the browser, as before. `api` uses this backend for sign-in, pantries, QR scanning, the catalogue, inventory and offers.
+The frontend has two modes. `mock` (the default) uses the demo data in the browser, as before. `api` uses this backend for sign-in, pantries, QR scanning, the catalogue, inventory, offers, orders, receipts and pickup.
 
 1. Start the backend:
 
@@ -209,6 +209,7 @@ The frontend has two modes. `mock` (the default) uses the demo data in the brows
    ```
 
    `CORS_ORIGINS` in `backend/.env` must include the frontend's address, for example `http://localhost:5173`.
+   Set `DEMO_PAYMENTS_ENABLED=true` there too (it is in `.env.example`): checkout then settles payments without a gateway. Leave it off on any real server.
 
 2. Create `frontend/.env.local` (git ignores it) and start the frontend:
 
@@ -245,12 +246,18 @@ The frontend has two modes. `mock` (the default) uses the demo data in the brows
 | Admin "Available" edit | `POST /admin/inventory/{id}/reconcile` (logged as a stock count) |
 | Admin "Restock +20" | `POST /admin/inventory/{id}/stock-in` (new batch, expires in 90 days) |
 | Admin "Fresh Batch" | `write-off-expired`, then `stock-in` |
+| Checkout | `POST /orders` (with an `Idempotency-Key`, so a retry never creates a second order), then `POST /orders/{id}/pay` (demo payment) |
+| Order history, receipt | `GET /orders`, `GET /orders/{id}/receipt` (only the student who ordered gets the pickup QR, and only until it is used) |
+| Admin orders, attendant queue | `GET /admin/orders`, `POST /admin/orders/{id}/ready` |
+| Pickup counter (admin "Pickup", attendant "Verify & Handover") | `POST /admin/orders/lookup`, then `POST /admin/orders/pickup` |
 
-The code is in `frontend/src/services/api/` (`backend2Api.ts` maps server data to the frontend's existing types, so pages barely changed), `frontend/src/services/apiClient.ts` and the API branches in `frontend/src/store/useAppStore.ts`.
+The code is in `frontend/src/services/api/` (`backend2Api.ts` and `ordersApi.ts` map server data to the frontend's existing types, so pages barely changed), `frontend/src/services/apiClient.ts` and the API branches in `frontend/src/store/useAppStore.ts`.
 
 ### Known limits in API mode
 
-- **Orders, payments, receipts, attendant handover and analytics** still use the in-browser demo flow (Person 3's APIs).
+- **Payments are simulated.** `POST /orders/{id}/pay` only works with `DEMO_PAYMENTS_ENABLED=true`; there is no real gateway, cancel or refund flow yet.
+- **The counter scans the receipt QR** (`SCP-RECEIPT:<token>`), not the receipt number, so a receipt number read aloud can't be used to collect someone else's order.
+- **Analytics** still use the in-browser demo data.
 - **Student registration and ID verification** are not wired: use the seeded accounts (Person 1's APIs).
 - **Attendants see no pantries** until assignments exist: `attendant_pantry_ids` in `pantry_service.py` still returns an empty set, so the console shows "No pantries are assigned".
 - **Reloading the page signs you out.** The token is kept in memory only, on purpose, not in local storage.

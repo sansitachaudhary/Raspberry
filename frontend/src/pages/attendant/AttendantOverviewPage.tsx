@@ -1,4 +1,4 @@
-import React from 'react';
+import React, { useState } from 'react';
 import { useNavigate } from 'react-router-dom';
 import {
   AlertTriangle,
@@ -10,6 +10,8 @@ import {
   QrCode,
 } from 'lucide-react';
 import { useAppStore } from '@/store/useAppStore';
+import { isApiMode } from '@/services/apiClient';
+import { isAwaitingPickup } from '@/utils/orderStatus';
 import { Badge } from '@/components/common/Badge';
 import { Button } from '@/components/common/Button';
 import { Card } from '@/components/common/Card';
@@ -27,9 +29,9 @@ export const AttendantOverviewPage: React.FC = () => {
   const pantry = pantries.find((p) => p.id === activePantryId);
 
   const pantryOrders = orders.filter((o) => o.pantryId === activePantryId);
-  const readyOrders = pantryOrders.filter(
-    (o) => o.paymentStatus === 'paid' && o.collectionStatus === 'ready_for_collection'
-  );
+  const readyOrders = pantryOrders.filter(isAwaitingPickup);
+  const markOrderReady = useAppStore((s) => s.markOrderReady);
+  const [readyingId, setReadyingId] = useState<string | null>(null);
   const collectedOrders = pantryOrders.filter((o) => o.collectionStatus === 'collected');
   const today = new Date();
   const collectedToday = collectedOrders.filter((order) => {
@@ -163,16 +165,32 @@ export const AttendantOverviewPage: React.FC = () => {
                       {formatDateTime(order.createdAt)} • {formatINR(order.totalAmount)}
                     </p>
                   </div>
-                  <Button
-                    size="sm"
-                    onClick={() =>
-                      navigate('/attendant/scan', { state: { prefillCode: order.receiptCode } })
-                    }
-                    leftIcon={<PackageCheck className="h-4 w-4" />}
-                    rightIcon={<ArrowRight className="h-3.5 w-3.5" />}
-                  >
-                    Verify & Handover
-                  </Button>
+                  {order.collectionStatus === 'preparing' ? (
+                    <Button
+                      size="sm"
+                      variant="secondary"
+                      isLoading={readyingId === order.id}
+                      onClick={() => {
+                        setReadyingId(order.id);
+                        void markOrderReady(order.id).finally(() => setReadyingId(null));
+                      }}
+                      leftIcon={<PackageCheck className="h-4 w-4" />}
+                    >
+                      Mark ready
+                    </Button>
+                  ) : (
+                    <Button
+                      size="sm"
+                      onClick={() =>
+                        // API mode needs the student's QR: receipt numbers aren't accepted on their own.
+                        navigate('/attendant/scan', isApiMode() ? undefined : { state: { prefillCode: order.receiptCode } })
+                      }
+                      leftIcon={<PackageCheck className="h-4 w-4" />}
+                      rightIcon={<ArrowRight className="h-3.5 w-3.5" />}
+                    >
+                      Verify & Handover
+                    </Button>
+                  )}
                 </div>
               ))}
             </div>

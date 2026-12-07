@@ -13,6 +13,7 @@ import {
 } from 'lucide-react';
 import { adminService } from '@/services/adminService';
 import { useAppStore } from '@/store/useAppStore';
+import { isAwaitingPickup, orderStatusBadge } from '@/utils/orderStatus';
 import { Badge } from '@/components/common/Badge';
 import { Button } from '@/components/common/Button';
 import { Card } from '@/components/common/Card';
@@ -32,7 +33,7 @@ export const AdminOverviewPage: React.FC = () => {
   const inventory = useAppStore((s) => s.inventory);
   const pantries = useAppStore((s) => s.pantries);
 
-  const pendingOrders = orders.filter((order) => order.paymentStatus === 'paid' && order.collectionStatus === 'ready_for_collection');
+  const pendingOrders = orders.filter(isAwaitingPickup);
   const recentOrders = [...orders].sort((a, b) => new Date(b.createdAt).getTime() - new Date(a.createdAt).getTime()).slice(0, 5);
 
   const metrics = useMemo(
@@ -232,9 +233,9 @@ export const AdminOverviewPage: React.FC = () => {
                     {formatINR(order.totalAmount)}
                   </p>
                   <Badge
-                    variant={order.collectionStatus === 'cancelled' ? 'danger' : order.collectionStatus === 'collected' ? 'success' : order.paymentStatus !== 'paid' ? 'warning' : 'orange'}
+                    variant={orderStatusBadge(order).variant}
                   >
-                    {order.collectionStatus === 'cancelled' ? 'Cancelled' : order.collectionStatus === 'collected' ? 'Collected' : order.paymentStatus !== 'paid' ? `Payment ${order.paymentStatus}` : 'Ready for collection'}
+                    {orderStatusBadge(order).label}
                   </Badge>
                 </div>
               </div>

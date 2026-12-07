@@ -2,6 +2,7 @@ import React from 'react';
 import { useNavigate } from 'react-router-dom';
 import { ArrowRight, CheckCircle2, Clock, QrCode, ReceiptText, XCircle } from 'lucide-react';
 import { useAppStore } from '@/store/useAppStore';
+import { orderStatusBadge } from '@/utils/orderStatus';
 import { Badge } from '@/components/common/Badge';
 import { Button } from '@/components/common/Button';
 import { Card } from '@/components/common/Card';
@@ -40,6 +41,7 @@ export const OrderHistoryPage: React.FC = () => {
         {studentOrders.map((order) => {
           const collected = order.collectionStatus === 'collected';
           const cancelled = order.collectionStatus === 'cancelled';
+          const status = orderStatusBadge(order);
           return (
             <Card key={order.id} hover className="p-5">
               <div className="flex flex-col justify-between gap-4 sm:flex-row sm:items-center">
@@ -48,16 +50,9 @@ export const OrderHistoryPage: React.FC = () => {
                     <span className="font-mono text-xs font-extrabold text-ink-primary">
                       {order.id}
                     </span>
-                    <Badge variant={cancelled ? 'danger' : collected ? 'success' : 'orange'}>
-                      {cancelled ? <><XCircle className="h-3 w-3" /> Cancelled</> : collected ? (
-                        <>
-                          <CheckCircle2 className="h-3 w-3" /> Collected
-                        </>
-                      ) : (
-                        <>
-                          <Clock className="h-3 w-3" /> Ready for Collection
-                        </>
-                      )}
+                    <Badge variant={status.variant}>
+                      {cancelled ? <XCircle className="h-3 w-3" /> : collected ? <CheckCircle2 className="h-3 w-3" /> : <Clock className="h-3 w-3" />}
+                      {status.label}
                     </Badge>
                     <Badge variant="neutral">{order.receiptCode}</Badge>
                   </div>
@@ -66,8 +61,8 @@ export const OrderHistoryPage: React.FC = () => {
                     {order.items.map((i) => `${i.quantity}× ${i.name}`).join(', ')}
                   </p>
                   <p className="text-[11px] text-ink-muted">
-                    Ordered {formatDateTime(order.createdAt)} • Paid via{' '}
-                    {order.paymentMethod.toUpperCase()}
+                    Ordered {formatDateTime(order.createdAt)} •{' '}
+                    {order.paymentStatus === 'paid' ? `Paid via ${order.paymentMethod.toUpperCase()}` : 'Not paid'}
                   </p>
                 </div>
 

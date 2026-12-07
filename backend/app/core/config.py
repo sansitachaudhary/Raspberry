@@ -42,6 +42,11 @@ class Settings(BaseSettings):
     RUN_RESERVATION_WORKER: bool = True
     RESERVATION_EXPIRY_INTERVAL_SECONDS: int = 60
 
+    # --- Demo payments ---
+    # POST /orders/{id}/pay marks an order paid without a real gateway, so the
+    # prototype can be demonstrated end to end. Never turn this on in production.
+    DEMO_PAYMENTS_ENABLED: bool = False
+
     # --- Frontend ---
     CORS_ORIGINS: list[str] = ["http://localhost:5173"]
 

@@ -13,6 +13,7 @@ import {
 } from 'lucide-react';
 import { PaymentMethod } from '@/types';
 import { orderService } from '@/services/orderService';
+import { isApiMode } from '@/services/apiClient';
 import { useAppStore } from '@/store/useAppStore';
 import { Badge } from '@/components/common/Badge';
 import { Button } from '@/components/common/Button';
@@ -60,6 +61,7 @@ export const CheckoutPage: React.FC = () => {
   const offers = useAppStore((s) => s.offers);
   const appliedPromoCode = useAppStore((s) => s.appliedPromoCode);
   const placeSimulatedOrder = useAppStore((s) => s.placeSimulatedOrder);
+  const placeApiOrder = useAppStore((s) => s.placeApiOrder);
 
   const [paymentMethod, setPaymentMethod] = useState<PaymentMethod>('upi');
   const [isProcessing, setIsProcessing] = useState(false);
@@ -94,6 +96,21 @@ export const CheckoutPage: React.FC = () => {
     setFailedTxId(null);
     setIsProcessing(true);
 
+    if (isApiMode()) {
+      // The server places the order (reserving stock), then the demo payment settles it.
+      void placeApiOrder({ paymentMethod, simulateSuccess, idempotencyKey: idempotencyKey.current }).then((result) => {
+        setIsProcessing(false);
+        paymentInFlight.current = false;
+        if (!result.success || !result.order) {
+          setPaymentError(result.message);
+          setFailedTxId(result.transactionId || null);
+          return;
+        }
+        navigate(`/student/orders/${result.order.id}`, { state: { justPaid: true } });
+      });
+      return;
+    }
+
     setTimeout(() => {
       const result = placeSimulatedOrder({ paymentMethod, simulateSuccess, idempotencyKey: idempotencyKey.current });
       setIsProcessing(false);
@@ -126,7 +143,7 @@ export const CheckoutPage: React.FC = () => {
           <div className="flex items-start gap-2.5">
             <XCircle className="mt-0.5 h-5 w-5 shrink-0" />
             <div>
-              <p className="text-sm font-bold">Payment Failed ({failedTxId})</p>
+              <p className="text-sm font-bold">Payment Failed{failedTxId ? ` (${failedTxId})` : ''}</p>
               <p className="mt-0.5 text-xs">{paymentError}</p>
             </div>
           </div>

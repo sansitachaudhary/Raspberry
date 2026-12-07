@@ -8,6 +8,7 @@ from sqlalchemy.orm import Session
 
 from app.models.order import Order
 from app.models.payment import Payment
+from app.services.receipt_service import issue_receipt
 from sqlalchemy.exc import IntegrityError
 
 def process_payment(
@@ -85,6 +86,9 @@ def process_payment(
 
             # Confirm the order after successful payment.
             order.status = "confirmed"
+
+            # The receipt is created in the same transaction as the payment.
+            issue_receipt(db, order)
 
         else:
             payment.status = "failed"
@@ -228,6 +232,7 @@ def process_payment_webhook(
             payment.status = "success"
             payment.failure_reason = None
             order.status = "confirmed"
+            issue_receipt(db, order)
 
         elif payload.event_type == "payment.failed":
             payment.status = "failed"

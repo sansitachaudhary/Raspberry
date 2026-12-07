@@ -123,7 +123,8 @@ export type PaymentMethod = 'upi' | 'swiggy_pay' | 'card' | 'netbanking';
 
 export type PaymentStatus = 'paid' | 'failed' | 'pending';
 
-export type CollectionStatus = 'ready_for_collection' | 'collected' | 'cancelled';
+// preparing: paid, the pantry is packing it (API mode: the counter marks it ready).
+export type CollectionStatus = 'preparing' | 'ready_for_collection' | 'collected' | 'cancelled';
 
 export type UserRole = 'student' | 'attendant' | 'admin' | 'pantry_manager';
 
@@ -168,6 +169,9 @@ export interface Order {
   createdAt: string;
   collectedAt?: string;
   collectedBy?: string;
+  readyAt?: string;
+  /** API mode: when an unpaid order's stock reservation runs out. */
+  reservationExpiresAt?: string;
 }
 
 export interface Offer {

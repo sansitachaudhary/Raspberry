@@ -1,5 +1,6 @@
 import React, { useMemo, useState } from 'react';
-import { Eye, Search } from 'lucide-react';
+import { useNavigate } from 'react-router-dom';
+import { Eye, PackageCheck, QrCode, Search } from 'lucide-react';
 import { CollectionStatus, Order } from '@/types';
 import { useAppStore } from '@/store/useAppStore';
 import { Badge } from '@/components/common/Badge';
@@ -8,9 +9,19 @@ import { Card } from '@/components/common/Card';
 import { Modal } from '@/components/common/Modal';
 import { EmptyState } from '@/components/common/EmptyState';
 import { formatDateTime, formatINR } from '@/utils/format';
+import { orderStatusBadge } from '@/utils/orderStatus';
 
 export const AdminOrdersPage: React.FC = () => {
   const orders = useAppStore((s) => s.orders);
+  const markOrderReady = useAppStore((s) => s.markOrderReady);
+  const navigate = useNavigate();
+  const [readyingId, setReadyingId] = useState<string | null>(null);
+  const handleMarkReady = async (orderId: string) => {
+    setReadyingId(orderId);
+    await markOrderReady(orderId);
+    setReadyingId(null);
+  };
+  const canMarkReady = (order: Order) => order.paymentStatus === 'paid' && order.collectionStatus === 'preparing';
   const [search, setSearch] = useState('');
   const [statusFilter, setStatusFilter] = useState<'all' | CollectionStatus>(
     'all'
@@ -34,11 +45,16 @@ export const AdminOrdersPage: React.FC = () => {
 
   return (
     <div className="space-y-6">
-      <div>
-        <h2 className="text-2xl font-extrabold text-ink-primary">Order Management</h2>
-        <p className="text-sm text-ink-secondary">
-          Search by Order ID or receipt code, filter collection states, and inspect itemized receipts
-        </p>
+      <div className="flex flex-wrap items-end justify-between gap-3">
+        <div>
+          <h2 className="text-2xl font-extrabold text-ink-primary">Order Management</h2>
+          <p className="text-sm text-ink-secondary">
+            Search by Order ID or receipt code, mark packed orders ready, and inspect itemized receipts
+          </p>
+        </div>
+        <Button size="sm" onClick={() => navigate('/admin/pickup')} leftIcon={<QrCode className="h-4 w-4" />}>
+          Scan receipt for pickup
+        </Button>
       </div>
 
       <Card className="p-4">
@@ -59,6 +75,7 @@ export const AdminOrdersPage: React.FC = () => {
             {(
               [
                 { id: 'all', label: 'All Orders' },
+                { id: 'preparing', label: 'Being Packed' },
                 { id: 'ready_for_collection', label: 'Ready for Collection' },
                 { id: 'collected', label: 'Collected' },
                 { id: 'cancelled', label: 'Cancelled' },
@@ -98,11 +115,14 @@ export const AdminOrdersPage: React.FC = () => {
               <div className="min-w-0"><p className="text-ink-muted">Student</p><p className="break-words font-semibold text-ink-primary">{order.studentName}</p></div>
               <div className="min-w-0"><p className="text-ink-muted">Pantry</p><p className="break-words font-semibold text-ink-primary">{order.pantryName}</p></div>
               <div><p className="text-ink-muted">Payment</p><Badge variant={order.paymentStatus === 'paid' ? 'success' : order.paymentStatus === 'pending' ? 'warning' : 'danger'}>{order.paymentStatus.toUpperCase()}</Badge></div>
-              <div><p className="text-ink-muted">Collection</p><Badge variant={order.collectionStatus === 'collected' ? 'success' : order.collectionStatus === 'cancelled' ? 'danger' : 'orange'}>{order.collectionStatus === 'collected' ? 'Collected' : order.collectionStatus === 'cancelled' ? 'Cancelled' : 'Ready for collection'}</Badge></div>
+              <div><p className="text-ink-muted">Collection</p><Badge variant={orderStatusBadge(order).variant}>{orderStatusBadge(order).label}</Badge></div>
             </div>
             <div className="flex items-center justify-between border-t border-surface-border pt-2">
               <p className="text-xs text-ink-muted">{formatDateTime(order.createdAt)}</p>
-              <Button size="sm" variant="outline" onClick={() => setSelectedOrder(order)} leftIcon={<Eye className="h-3.5 w-3.5" />}>Inspect</Button>
+              <div className="flex gap-2">
+                {canMarkReady(order) && <Button size="sm" isLoading={readyingId === order.id} onClick={() => void handleMarkReady(order.id)} leftIcon={<PackageCheck className="h-3.5 w-3.5" />}>Mark ready</Button>}
+                <Button size="sm" variant="outline" onClick={() => setSelectedOrder(order)} leftIcon={<Eye className="h-3.5 w-3.5" />}>Inspect</Button>
+              </div>
             </div>
           </Card>
         ))}
@@ -144,16 +164,22 @@ export const AdminOrdersPage: React.FC = () => {
                     <Badge variant={order.paymentStatus === 'paid' ? 'success' : order.paymentStatus === 'pending' ? 'warning' : 'danger'}>{order.paymentStatus.toUpperCase()}</Badge>
                   </td>
                   <td className="px-4 py-3">
-                    <Badge
-                      variant={order.collectionStatus === 'collected' ? 'success' : order.collectionStatus === 'cancelled' ? 'danger' : 'orange'}
-                    >
-                      {order.collectionStatus === 'collected' ? 'Collected' : order.collectionStatus === 'cancelled' ? 'Cancelled' : 'Ready for collection'}
-                    </Badge>
+                    <Badge variant={orderStatusBadge(order).variant}>{orderStatusBadge(order).label}</Badge>
                   </td>
                   <td className="px-4 py-3 text-xs text-ink-muted">
                     {formatDateTime(order.createdAt)}
                   </td>
-                  <td className="px-4 py-3 text-right">
+                  <td className="space-x-2 whitespace-nowrap px-4 py-3 text-right">
+                    {canMarkReady(order) && (
+                      <Button
+                        size="sm"
+                        isLoading={readyingId === order.id}
+                        onClick={() => void handleMarkReady(order.id)}
+                        leftIcon={<PackageCheck className="h-3.5 w-3.5" />}
+                      >
+                        Mark ready
+                      </Button>
+                    )}
                     <Button
                       size="sm"
                       variant="outline"
@@ -186,11 +212,7 @@ export const AdminOrdersPage: React.FC = () => {
             <div className="flex flex-wrap gap-2">
               <Badge variant="neutral">Receipt: {selectedOrder.receiptCode}</Badge>
               <Badge variant="success">Payment: {selectedOrder.paymentStatus}</Badge>
-              <Badge
-                  variant={selectedOrder.collectionStatus === 'collected' ? 'success' : selectedOrder.collectionStatus === 'cancelled' ? 'danger' : 'orange'}
-              >
-                {selectedOrder.collectionStatus === 'collected' ? 'Collected' : selectedOrder.collectionStatus === 'cancelled' ? 'Cancelled' : 'Ready for Collection'}
-              </Badge>
+              <Badge variant={orderStatusBadge(selectedOrder).variant}>{orderStatusBadge(selectedOrder).label}</Badge>
             </div>
 
             <div className="divide-y divide-surface-border rounded-xl border border-surface-border">

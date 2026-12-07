@@ -1,4 +1,4 @@
-import React from 'react';
+import React, { useEffect, useState } from 'react';
 import { useLocation, useNavigate, useParams } from 'react-router-dom';
 import {
   ArrowLeft,
@@ -6,6 +6,7 @@ import {
   Clock,
   MapPin,
   Receipt,
+  RefreshCw,
   ShieldCheck,
   Store,
 } from 'lucide-react';
@@ -16,6 +17,8 @@ import { Card } from '@/components/common/Card';
 import { EmptyState } from '@/components/common/EmptyState';
 import { QrCodeView } from '@/components/common/QrCodeView';
 import { formatDateTime, formatINR } from '@/utils/format';
+import { isApiMode } from '@/services/apiClient';
+import { orderStatusBadge } from '@/utils/orderStatus';
 
 export const OrderReceiptPage: React.FC = () => {
   const { orderId } = useParams<{ orderId: string }>();
@@ -25,8 +28,22 @@ export const OrderReceiptPage: React.FC = () => {
 
   const orders = useAppStore((s) => s.orders);
   const switchDemoRole = useAppStore((s) => s.switchDemoRole);
+  const loadOrderReceipt = useAppStore((s) => s.loadOrderReceipt);
+  const apiMode = isApiMode();
+  const [loading, setLoading] = useState(apiMode);
+
+  // API mode: the receipt number, pickup QR and current status come from the server.
+  useEffect(() => {
+    if (!apiMode || !orderId) return;
+    setLoading(true);
+    void loadOrderReceipt(orderId).finally(() => setLoading(false));
+  }, [apiMode, orderId, loadOrderReceipt]);
 
   const order = orders.find((o) => o.id === orderId);
+
+  if (!order && loading) {
+    return <p role="status" className="py-16 text-center text-sm text-ink-muted">Loading your receipt…</p>;
+  }
 
   if (!order) {
     return (
@@ -41,6 +58,9 @@ export const OrderReceiptPage: React.FC = () => {
 
   const isCollected = order.collectionStatus === 'collected';
   const isCancelled = order.collectionStatus === 'cancelled';
+  const isUnpaid = order.paymentStatus !== 'paid';
+  const isPreparing = order.collectionStatus === 'preparing';
+  const status = orderStatusBadge(order);
 
   return (
     <div className="mx-auto max-w-3xl space-y-6">
@@ -54,7 +74,20 @@ export const OrderReceiptPage: React.FC = () => {
           Back to Orders
         </Button>
 
-        {!isCollected && !isCancelled && (
+        {apiMode ? (
+          <Button
+            size="sm"
+            variant="outline"
+            isLoading={loading}
+            leftIcon={<RefreshCw className="h-4 w-4" />}
+            onClick={() => {
+              setLoading(true);
+              void loadOrderReceipt(order.id).finally(() => setLoading(false));
+            }}
+          >
+            Refresh status
+          </Button>
+        ) : !isCollected && !isCancelled && (
           <Button
             size="sm"
             variant="outline"
@@ -99,18 +132,11 @@ export const OrderReceiptPage: React.FC = () => {
             </div>
 
             <div className="flex flex-col items-end gap-1.5">
-              <Badge variant={isCancelled ? 'danger' : isCollected ? 'success' : 'orange'}>
-                {isCancelled ? <>Cancelled</> : isCollected ? (
-                  <>
-                    <CheckCircle2 className="h-3.5 w-3.5" /> Collected
-                  </>
-                ) : (
-                  <>
-                    <Clock className="h-3.5 w-3.5" /> Ready for Collection
-                  </>
-                )}
+              <Badge variant={status.variant}>
+                {isCollected ? <CheckCircle2 className="h-3.5 w-3.5" /> : !isCancelled && <Clock className="h-3.5 w-3.5" />}
+                {status.label}
               </Badge>
-              <Badge variant="success">Payment: {order.paymentStatus.toUpperCase()}</Badge>
+              <Badge variant={isUnpaid ? 'warning' : 'success'}>Payment: {order.paymentStatus.toUpperCase()}</Badge>
             </div>
           </div>
         </div>
@@ -118,7 +144,7 @@ export const OrderReceiptPage: React.FC = () => {
         {/* QR Code + Collection Instructions */}
         <div className="grid gap-6 border-b border-surface-border bg-surface-canvas p-4 sm:p-6 md:grid-cols-12 md:items-center">
           {isCancelled && <div role="status" className="md:col-span-12 rounded-control border border-status-danger/25 bg-status-danger-bg p-3 text-sm text-status-danger">This order was cancelled and its QR receipt is no longer valid.</div>}
-          {!isCancelled && <div className="flex justify-center md:col-span-5">
+          {!isCancelled && order.qrPayload && <div className="flex justify-center md:col-span-5">
             <QrCodeView
               value={order.qrPayload}
               size={Math.min(180, typeof window === 'undefined' ? 180 : window.innerWidth - 64)}
@@ -136,14 +162,29 @@ export const OrderReceiptPage: React.FC = () => {
                 Collected on {formatDateTime(order.collectedAt || order.createdAt)} (Verified by{' '}
                 {order.collectedBy || 'Pantry Attendant'}). This QR receipt is now redeemed.
               </p>
+            ) : isUnpaid ? (
+              <p className="text-sm font-semibold text-status-warning">
+                This order isn't paid yet, so it has no pickup QR. Unpaid orders are released after a few minutes.
+              </p>
             ) : (
               <ol className="list-inside list-decimal space-y-1.5 text-xs leading-relaxed text-ink-secondary">
+                {isPreparing && (
+                  <li className="font-semibold text-status-info">
+                    The pantry is packing your order. Wait until it shows Ready for collection.
+                  </li>
+                )}
                 <li>
                   Walk to <strong>{order.pantryName}</strong> ({order.pantryLocation}).
                 </li>
                 <li>
-                  Show this QR code or share receipt code{' '}
-                  <strong className="font-mono text-ink-primary">{order.receiptCode}</strong> with the counter attendant.
+                  {apiMode ? (
+                    <>Show this QR code (receipt <strong className="font-mono text-ink-primary">{order.receiptCode}</strong>) at the counter.</>
+                  ) : (
+                    <>
+                      Show this QR code or share receipt code{' '}
+                      <strong className="font-mono text-ink-primary">{order.receiptCode}</strong> with the counter attendant.
+                    </>
+                  )}
                 </li>
                 <li>Collect your verified items after single-use QR validation.</li>
               </ol>
@@ -197,7 +238,7 @@ export const OrderReceiptPage: React.FC = () => {
             )}
             {order.promoDiscount > 0 && (
               <div className="flex justify-between text-status-success">
-                <span>Promo ({order.promoCode})</span>
+                <span>Promo{order.promoCode ? ` (${order.promoCode})` : ''}</span>
                 <span>- {formatINR(order.promoDiscount)}</span>
               </div>
             )}

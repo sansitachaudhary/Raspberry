@@ -86,6 +86,12 @@ class Order(Base):
         onupdate=func.now()
     )
 
+    # Set when the pantry has packed the order and it is waiting at the counter.
+    ready_at = Column(
+        DateTime(timezone=True),
+        nullable=True
+    )
+
     collected_at = Column(
         DateTime(timezone=True),
         nullable=True

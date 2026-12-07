@@ -38,6 +38,7 @@ import {
   toProduct,
 } from '@/services/api/backend2Api';
 import { apiSession } from '@/services/api/session';
+import { ordersApi, toOrder } from '@/services/api/ordersApi';
 import { isProductExpired } from '@/utils/format';
 import { encodePantryQr } from '@/utils/qrPayload';
 
@@ -130,10 +131,22 @@ interface AppState {
     simulateSuccess: boolean;
     idempotencyKey?: string;
   }) => { success: boolean; order: Order | null; message: string; transactionId: string };
+  /** API mode: places the cart as a server order, then pays for it with the demo payment endpoint. */
+  placeApiOrder: (params: {
+    paymentMethod: PaymentMethod;
+    simulateSuccess: boolean;
+    idempotencyKey: string;
+  }) => Promise<{ success: boolean; order: Order | null; message: string; transactionId: string }>;
+  /** API mode: reloads one of the student's orders with its receipt number and pickup QR. */
+  loadOrderReceipt: (orderId: string) => Promise<boolean>;
 
   // Actions: Attendant
   setAttendantPantry: (pantryId: string) => void;
   confirmOrderCollection: (orderId: string) => { success: boolean; message: string; order?: Order };
+  // API mode: the pantry counter (admins, pantry managers, assigned attendants)
+  lookupReceipt: (code: string, pantryId?: string) => Promise<{ success: boolean; message: string; order?: Order }>;
+  markOrderReady: (orderId: string) => Promise<boolean>;
+  confirmPickup: (code: string, pantryId?: string) => Promise<{ success: boolean; message: string; order?: Order }>;
 
   // Actions: Admin. Each resolves to true on success (API mode reports errors in apiStatus).
   addProduct: (product: Omit<Product, 'id'>, initialStock?: number) => Promise<boolean>;
@@ -314,13 +327,26 @@ export const useAppStore = create<AppState>()(
               pantries[0];
             set({ pantries, selectedPantryId: selected?.id ?? null });
             if (selected) await get().loadPantryCatalogue(selected.id);
+            const orders = await ordersApi.myOrders();
+            const known = new Map(get().orders.map((o) => [o.id, o]));
+            set({
+              orders: orders.map((dto) => {
+                // Keep a QR loaded earlier: the list doesn't carry it.
+                const previous = known.get(String(dto.order_id));
+                return toOrder(dto, get().products, {
+                  studentId: get().currentStudentId ?? '',
+                  ...(previous?.qrPayload ? { qrPayload: previous.qrPayload } : {}),
+                });
+              }),
+            });
           } else if (role === 'admin') {
-            const [pantries, productDtos, rows, offers, alerts] = await Promise.all([
+            const [pantries, productDtos, rows, offers, alerts, orderDtos] = await Promise.all([
               backend2Api.adminPantries(),
               backend2Api.adminProducts(),
               backend2Api.inventoryRows(),
               backend2Api.adminOffers(),
               backend2Api.alerts(),
+              ordersApi.staffOrders(),
             ]);
             const inventory = rows.map((row) => toInventoryItemWithAlerts(row, alerts));
             const priceByProduct = new Map<string, number>();
@@ -328,9 +354,9 @@ export const useAppStore = create<AppState>()(
               if (!priceByProduct.has(item.productId)) priceByProduct.set(item.productId, item.sellingPrice ?? 0);
             }
             const products = productDtos.map((p) => toProduct(p, priceByProduct.get(String(p.product_id)) ?? 0));
-            set({ pantries, products, inventory, offers });
+            set({ pantries, products, inventory, offers, orders: orderDtos.map((dto) => toOrder(dto, products)) });
           } else if (role === 'attendant') {
-            const rows = await backend2Api.inventoryRows();
+            const [rows, orderDtos] = await Promise.all([backend2Api.inventoryRows(), ordersApi.staffOrders()]);
             const pantries = pantriesFromRows(rows);
             const products = productsFromRows(rows);
             const inventory = rows.map((row) => toInventoryItemWithAlerts(row, null));
@@ -342,6 +368,7 @@ export const useAppStore = create<AppState>()(
               pantries,
               products,
               inventory,
+              orders: orderDtos.map((dto) => toOrder(dto, products)),
               attendantAccount: account ? { ...account, assignedPantryId: assigned ?? '' } : account,
               apiStatus: pantries.length
                 ? get().apiStatus
@@ -772,6 +799,86 @@ export const useAppStore = create<AppState>()(
           message: result.message || 'Order placed!',
           transactionId: result.data.transactionId,
         };
+      },
+
+      placeApiOrder: async ({ paymentMethod, simulateSuccess, idempotencyKey }) => {
+        const state = get();
+        const pantryId = state.cart[0]?.pantryId;
+        const fail = (message: string, transactionId = '') => ({ success: false, order: null, message, transactionId });
+        if (!pantryId || state.cart.length === 0) return fail('Your cart is empty.');
+        try {
+          const placed = await ordersApi.placeOrder({
+            pantryId,
+            items: state.cart.map((c) => ({ productId: c.productId, quantity: c.quantity })),
+            promoCode: state.appliedPromoCode || undefined,
+            idempotencyKey,
+          });
+          let view = placed;
+          if (placed.status === 'expired' || placed.status === 'cancelled') {
+            return fail('This checkout timed out and the items were released. Go back to your cart and try again.');
+          }
+          if (placed.status === 'pending') {
+            const paid = await ordersApi.payDemo(String(placed.order_id), paymentMethod, simulateSuccess);
+            view = paid.order;
+            if (paid.payment.status !== 'success') {
+              return fail(
+                `${paid.payment.failure_reason || 'Payment failed'}. Your items stay reserved for a few minutes: you can try again.`,
+                paid.payment.transaction_id ?? '',
+              );
+            }
+          }
+          const order = toOrder(view, state.products, { studentId: state.currentStudentId ?? '' });
+          set((s) => ({
+            orders: [order, ...s.orders.filter((o) => o.id !== order.id)],
+            cart: [],
+            appliedPromoCode: '',
+          }));
+          void get().loadPantryCatalogue(pantryId); // stock levels changed
+          return { success: true, order, message: 'Order placed!', transactionId: order.transactionId };
+        } catch (err) {
+          return fail(normalizeApiError(err).message);
+        }
+      },
+
+      loadOrderReceipt: async (orderId) => {
+        if (!API_MODE) return true;
+        try {
+          const view = await ordersApi.myOrder(orderId);
+          // Unpaid orders have no receipt yet.
+          const receipt = view.receipt_number ? await ordersApi.receipt(orderId) : null;
+          const order = toOrder(view, get().products, {
+            studentId: get().currentStudentId ?? '',
+            ...(receipt ? { receiptCode: receipt.receipt_number, qrPayload: receipt.qr_payload ?? '' } : {}),
+          });
+          set((s) => ({ orders: [order, ...s.orders.filter((o) => o.id !== order.id)] }));
+          return true;
+        } catch (err) {
+          set({ apiStatus: { loading: false, error: normalizeApiError(err).message, notice: null } });
+          return false;
+        }
+      },
+
+      lookupReceipt: async (code, pantryId) => {
+        try {
+          const order = toOrder(await ordersApi.lookup(code, pantryId), get().products);
+          return { success: true, message: '', order };
+        } catch (err) {
+          return { success: false, message: normalizeApiError(err).message };
+        }
+      },
+
+      markOrderReady: async (orderId) =>
+        runApi(() => ordersApi.markReady(orderId), `Order ${orderId} is ready for pickup.`),
+
+      confirmPickup: async (code, pantryId) => {
+        try {
+          const order = toOrder(await ordersApi.pickup(code, pantryId), get().products);
+          set((s) => ({ orders: [order, ...s.orders.filter((o) => o.id !== order.id)] }));
+          void get().refreshFromApi(); // shelf stock changed
+          return { success: true, message: `Order ${order.id} (${order.receiptCode}) handed over to ${order.studentName}.`, order };
+        } catch (err) {
+          return { success: false, message: normalizeApiError(err).message };
+        }
       },
 
       setAttendantPantry: (pantryId) => {

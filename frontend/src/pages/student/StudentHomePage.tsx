@@ -12,6 +12,7 @@ import {
 import { UNIVERSITIES } from '@/data/mockData';
 import { pantryService } from '@/services/pantryService';
 import { useAppStore } from '@/store/useAppStore';
+import { isAwaitingPickup } from '@/utils/orderStatus';
 import { Badge } from '@/components/common/Badge';
 import { Button } from '@/components/common/Button';
 import { Card } from '@/components/common/Card';
@@ -55,7 +56,7 @@ export const StudentHomePage: React.FC = () => {
     : [];
 
   const nextPickup = orders
-    .filter((order) => order.studentId === currentStudentId && order.collectionStatus === 'ready_for_collection')
+    .filter((order) => order.studentId === currentStudentId && isAwaitingPickup(order))
     .sort((a, b) => new Date(b.createdAt).getTime() - new Date(a.createdAt).getTime())[0];
 
   const recommendedBundles = catalogue.filter((c) => c.product.isBundle).slice(0, 4);
@@ -117,7 +118,9 @@ export const StudentHomePage: React.FC = () => {
               </span>
               <div className="min-w-0">
                 <div className="flex flex-wrap items-center gap-2">
-                  <h2 id="next-pickup-title" className="text-base font-bold text-ink-primary">Ready for pickup</h2>
+                  <h2 id="next-pickup-title" className="text-base font-bold text-ink-primary">
+                    {nextPickup.collectionStatus === 'preparing' ? 'Being packed' : 'Ready for pickup'}
+                  </h2>
                   <Badge variant="info">{nextPickup.receiptCode}</Badge>
                 </div>
                 <p className="mt-1 truncate text-sm font-semibold text-ink-primary">{nextPickup.pantryName}</p>

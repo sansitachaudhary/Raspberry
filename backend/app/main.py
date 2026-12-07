@@ -10,6 +10,7 @@ from app.routers import (
     auth,
     inventory,
     offers,
+    orders,
     pantries,
     payments,
     products,
@@ -66,6 +67,8 @@ app.include_router(suppliers.replenishment_router, prefix=API_PREFIX)
 app.include_router(offers.router, prefix=API_PREFIX)
 app.include_router(offers.admin_router, prefix=API_PREFIX)
 app.include_router(offers.bundles_admin_router, prefix=API_PREFIX)
+app.include_router(orders.router, prefix=API_PREFIX)
+app.include_router(orders.staff_router, prefix=API_PREFIX)
 
 
 # Root endpoint
