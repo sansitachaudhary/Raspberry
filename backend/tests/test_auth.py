@@ -17,6 +17,7 @@ from app.models.student import Student
 from app.models.student_registry import StudentRegistryRecord
 from app.models.university import University
 from app.models.user import User
+from app.services import email_verification
 
 PASSWORD = "password123"
 
@@ -299,12 +300,24 @@ def test_otp_is_stored_hashed(db, client, university):
 
 def test_otp_is_hidden_when_email_debug_is_off(client, university, monkeypatch):
     monkeypatch.setattr(settings, "EMAIL_DEBUG", False)
+    # pretend a real mail server accepted the email
+    monkeypatch.setattr(email_verification, "send_otp_email", lambda to, code: None)
     token = registered_token(client, university)
 
     r = request_otp(client, token)
 
     assert r.status_code == 200
     assert r.json()["dev_otp"] is None
+
+
+def test_otp_request_fails_honestly_when_email_cannot_be_sent(client, university, monkeypatch):
+    monkeypatch.setattr(settings, "EMAIL_DEBUG", False)   # and no SMTP server configured
+    token = registered_token(client, university)
+
+    r = request_otp(client, token)
+
+    assert r.status_code == 503
+    assert "dev_otp" not in r.text or r.json().get("dev_otp") is None
 
 
 def test_email_from_another_domain_cannot_use_otp(client, university):
@@ -340,11 +353,11 @@ def test_wrong_code_counts_down_then_locks(client, university, monkeypatch):
     code = request_otp(client, token).json()["dev_otp"]
 
     first = confirm_otp(client, token, wrong_code(code))
-    second = confirm_otp(client, token, wrong_code(code))
-    locked = confirm_otp(client, token, code)   # even the right code is refused now
+    second = confirm_otp(client, token, wrong_code(code))   # last allowed guess -> account locked
+    locked = confirm_otp(client, token, code)               # even the right code is refused now
 
     assert first.status_code == 400 and "1 attempt(s) left" in first.json()["detail"]
-    assert second.status_code == 400
+    assert second.status_code == 429
     assert locked.status_code == 429
 
 

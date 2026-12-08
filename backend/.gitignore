@@ -1,0 +1,3 @@
+# Private student identity documents must never be committed.
+/uploads/id_cards/
+/private_uploads/
