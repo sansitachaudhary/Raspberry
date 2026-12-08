@@ -7,6 +7,7 @@ from pydantic import (
     ConfigDict,
     Field,
     field_validator,
+    model_validator,
 )
 
 
@@ -91,6 +92,10 @@ class StudentStatusResponse(BaseModel):
     valid_until: datetime | None = None
     attempts_used: int
     attempts_remaining: int
+    # Document review is supplemental and independent from email-based access.
+    document_review_status: Literal["under_review", "verified", "rejected"] | None = None
+    document_rejection_reason: str | None = None
+    document_submitted_at: datetime | None = None
 
 class EmailOtpRequestResponse(BaseModel):
     message: str
@@ -102,8 +107,49 @@ class EmailOtpRequestResponse(BaseModel):
 class EmailOtpConfirmRequest(BaseModel):
     otp: str = Field(pattern=r"^\d{6}$", description="6-digit code from the email")
 
+<<<<<<< Updated upstream
 class IdCardVerificationResponse(BaseModel):
     status: str                    # verified | under_review | rejected
     message: str
     match_score: float | None = None
     attempts_remaining: int    
+=======
+
+class VerificationDocumentSubmissionResponse(BaseModel):
+    attempt_id: int
+    status: Literal["under_review"]
+    submitted_at: datetime | None
+    message: str
+
+
+class StudentDocumentReviewItem(BaseModel):
+    attempt_id: int
+    student_id: int
+    student_name: str
+    student_email: str
+    university_name: str
+    enrollment_number: str
+    status: Literal["under_review"]
+    submitted_at: datetime | None
+
+
+class StudentDocumentReviewDecision(BaseModel):
+    decision: Literal["approve", "reject"]
+    rejection_reason: str | None = Field(default=None, max_length=500)
+
+    @model_validator(mode="after")
+    def validate_rejection_reason(self):
+        if self.decision == "reject" and not (self.rejection_reason or "").strip():
+            raise ValueError("A rejection reason is required")
+        if self.rejection_reason is not None:
+            self.rejection_reason = self.rejection_reason.strip() or None
+        return self
+
+
+class StudentDocumentReviewResult(BaseModel):
+    attempt_id: int
+    document_review_status: Literal["verified", "rejected"]
+    student_verification_status: str
+    institutional_email_verified: bool
+    reviewed_at: datetime
+>>>>>>> Stashed changes

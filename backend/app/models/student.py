@@ -97,6 +97,9 @@ class Student(Base):
         nullable=False,
         default=0
     )
+
+    email_otp_failed_attempts = Column(Integer, nullable=False, default=0, server_default="0")
+    email_otp_locked_until = Column(DateTime(timezone=True), nullable=True)
     
     
     institutional_email_verified = Column(

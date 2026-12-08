@@ -59,6 +59,9 @@ def get_current_student(user: User = Depends(require_roles("student"))) -> Stude
 def expire_verification_if_due(student: Student, db: Session) -> None:
     """If a verified student's validity date has passed, mark them expired."""
     valid_until = student.verification_valid_until
+    if valid_until is not None and valid_until.tzinfo is None:
+        # SQLite test databases return naive values for timezone-aware columns.
+        valid_until = valid_until.replace(tzinfo=timezone.utc)
     if (
         student.verification_status == "verified"
         and valid_until is not None
@@ -74,7 +77,7 @@ def require_verified_student(
     """Guards pantry scan, catalogue, orders. Enforces FR-06 on the server."""
     expire_verification_if_due(student, db)
 
-    if student.verification_status != "verified":
+    if not student.institutional_email_verified or student.verification_status != "verified":
         raise HTTPException(
             status.HTTP_403_FORBIDDEN,
             f"Student verification required (current status: {student.verification_status})",
