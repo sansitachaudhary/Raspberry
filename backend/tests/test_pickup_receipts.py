@@ -27,6 +27,7 @@ from app.models.inventory_batch import InventoryBatch
 from app.models.inventory_transaction import InventoryTransaction
 from app.models.order import Order
 from app.models.pantry import Pantry
+from app.models.pantry_assignment import PantryAssignment
 from app.models.product import Product
 from app.models.receipt import Receipt
 from app.models.student import Student
@@ -96,6 +97,9 @@ def shop(db):
     juice = Product(name=f"Juice {uid}", category="Beverages", is_active=True)
     db.add_all([pantry, library, noodles, juice])
     db.flush()
+    # Pantry managers only run the pantries they're assigned to; this one runs both.
+    db.add_all([PantryAssignment(user_id=manager.user_id, pantry_id=pantry.pantry_id),
+                PantryAssignment(user_id=manager.user_id, pantry_id=library.pantry_id)])
 
     inv_noodles = Inventory(pantry_id=pantry.pantry_id, product_id=noodles.product_id,
                             selling_price=Decimal("15.00"), available_quantity=0, reserved_quantity=0,

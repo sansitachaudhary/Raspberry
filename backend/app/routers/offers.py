@@ -1,5 +1,5 @@
 from fastapi import APIRouter, Depends, HTTPException, Query, Request, Response, status
-from sqlalchemy import select
+from sqlalchemy import or_, select
 from sqlalchemy.exc import IntegrityError
 from sqlalchemy.orm import Session
 
@@ -95,6 +95,16 @@ def _check_offer_scope(db: Session, payload: OfferCreate) -> None:
             raise HTTPException(status.HTTP_400_BAD_REQUEST, "Pantry is not in the selected university")
 
 
+def _ensure_can_change_offer_at(db: Session, user: User, pantry_id: int | None) -> None:
+    """Managers change offers only at their own pantries. Campus-wide offers are admin-only."""
+    if user.role == "admin":
+        return
+    if pantry_id is None:
+        raise HTTPException(status.HTTP_403_FORBIDDEN,
+                            "Only admins can change campus-wide offers. Pick one of your pantries.")
+    ps.ensure_can_manage_pantry(db, user, pantry_id)
+
+
 def _check_offer_rules(offer: Offer) -> None:
     if offer.end_at <= offer.start_at:
         raise HTTPException(422, "Offer end date must be after start date")
@@ -117,9 +127,13 @@ def admin_list_offers(
     pantry_id: int | None = Query(None, gt=0),
     page: PageParams = Depends(),
     db: Session = Depends(get_db),
-    _user: User = Depends(managers),
+    user: User = Depends(managers),
 ):
     stmt = select(Offer).order_by(Offer.created_at.desc())
+    allowed = ps.managed_pantry_ids(db, user)
+    if allowed is not None:
+        # Offers at the manager's own pantries, plus campus-wide offers (read-only for them).
+        stmt = stmt.where(or_(Offer.pantry_id.in_(allowed), Offer.pantry_id.is_(None)))
     if is_active is not None:
         stmt = stmt.where(Offer.is_active.is_(is_active))
     if pantry_id is not None:
@@ -135,6 +149,7 @@ def admin_list_offers(
 def create_offer(payload: OfferCreate, request: Request, db: Session = Depends(get_db),
                  user: User = Depends(managers)):
     _check_offer_scope(db, payload)
+    _ensure_can_change_offer_at(db, user, payload.pantry_id)
     if _code_taken(db, payload.code):
         raise HTTPException(status.HTTP_409_CONFLICT, f"Promo code {payload.code} is already in use")
     offer = Offer(**payload.model_dump(), is_active=True)
@@ -152,14 +167,18 @@ def create_offer(payload: OfferCreate, request: Request, db: Session = Depends(g
 
 
 @admin_router.get("/{offer_id}", response_model=OfferResponse)
-def admin_get_offer(offer_id: int, db: Session = Depends(get_db), _user: User = Depends(managers)):
-    return _get_offer_or_404(db, offer_id)
+def admin_get_offer(offer_id: int, db: Session = Depends(get_db), user: User = Depends(managers)):
+    offer = _get_offer_or_404(db, offer_id)
+    if offer.pantry_id is not None:
+        ps.ensure_can_manage_pantry(db, user, offer.pantry_id)
+    return offer
 
 
 @admin_router.patch("/{offer_id}", response_model=OfferResponse)
 def update_offer(offer_id: int, payload: OfferUpdate, request: Request, db: Session = Depends(get_db),
                  user: User = Depends(managers)):
     offer = _get_offer_or_404(db, offer_id)
+    _ensure_can_change_offer_at(db, user, offer.pantry_id)
     changes = payload.model_dump(exclude_unset=True)
     if "code" in changes and _code_taken(db, changes["code"], exclude_id=offer_id):
         raise HTTPException(status.HTTP_409_CONFLICT, f"Promo code {changes['code']} is already in use")
@@ -181,6 +200,7 @@ def update_offer(offer_id: int, payload: OfferUpdate, request: Request, db: Sess
 def deactivate_offer(offer_id: int, request: Request, db: Session = Depends(get_db),
                      user: User = Depends(managers)):
     offer = _get_offer_or_404(db, offer_id)
+    _ensure_can_change_offer_at(db, user, offer.pantry_id)
     offer.is_active = False
     log_action(db, action="offer_deactivate", entity_type="offer", entity_id=offer_id,
                user_id=user.user_id, ip_address=_ip(request))
@@ -229,6 +249,7 @@ def admin_list_bundles(
 @bundles_admin_router.post("", response_model=ProductBundleResponse, status_code=status.HTTP_201_CREATED)
 def create_bundle(payload: ProductBundleCreate, request: Request, db: Session = Depends(get_db),
                   user: User = Depends(managers)):
+    ps.ensure_admin(user, "bundles")
     bundle = ProductBundle(
         name=payload.name.strip(),
         description=payload.description,
@@ -255,6 +276,7 @@ def admin_get_bundle(bundle_id: int, db: Session = Depends(get_db), _user: User 
 @bundles_admin_router.patch("/{bundle_id}", response_model=ProductBundleResponse)
 def update_bundle(bundle_id: int, payload: ProductBundleUpdate, request: Request,
                   db: Session = Depends(get_db), user: User = Depends(managers)):
+    ps.ensure_admin(user, "bundles")
     bundle = _get_bundle_or_404(db, bundle_id)
     changes = payload.model_dump(exclude_unset=True, exclude={"items"})
     for field, value in changes.items():
@@ -275,6 +297,7 @@ def update_bundle(bundle_id: int, payload: ProductBundleUpdate, request: Request
 @bundles_admin_router.delete("/{bundle_id}", status_code=status.HTTP_204_NO_CONTENT)
 def deactivate_bundle(bundle_id: int, request: Request, db: Session = Depends(get_db),
                       user: User = Depends(managers)):
+    ps.ensure_admin(user, "bundles")
     bundle = _get_bundle_or_404(db, bundle_id)
     bundle.is_active = False
     log_action(db, action="bundle_deactivate", entity_type="bundle", entity_id=bundle_id,

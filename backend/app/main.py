@@ -8,13 +8,13 @@ from app.routers import (
     admin,
     analytics,
     alerts,
-    attendants,
     auth,
     inventory,
     offers,
     notifications,
     orders,
     pantries,
+    pantry_staff,
     payments,
     products,
     students,
@@ -74,7 +74,7 @@ app.include_router(offers.admin_router, prefix=API_PREFIX)
 app.include_router(offers.bundles_admin_router, prefix=API_PREFIX)
 app.include_router(orders.router, prefix=API_PREFIX)
 app.include_router(orders.staff_router, prefix=API_PREFIX)
-app.include_router(attendants.router, prefix=API_PREFIX)
+app.include_router(pantry_staff.router, prefix=API_PREFIX)
 
 
 # Root endpoint

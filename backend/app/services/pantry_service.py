@@ -17,9 +17,10 @@ from app.models.student import Student
 from app.models.user import User
 from app.schemas.pantry import PantryAdminResponse, PantryResponse
 
-ADMIN_ROLES = ("admin", "pantry_manager")
+ADMIN_ROLES = ("admin", "pantry_manager")          # may manage pantries (managers: only their assigned ones)
 STAFF_ROLES = ("admin", "pantry_manager", "attendant")
 STOCK_ROLES = STAFF_ROLES   # roles that may count, receive and adjust stock
+ASSIGNABLE_ROLES = ("pantry_manager", "attendant")  # roles limited to the pantries they are assigned to
 
 
 # ---------- QR codes ----------
@@ -83,7 +84,7 @@ def verified_student_for(db: Session, user: User) -> Student:
 
 
 def ensure_can_view_pantry(db: Session, user: User, pantry: Pantry) -> None:
-    """Students: verified, same campus, pantry active. Staff: any pantry."""
+    """Students: verified, same campus, pantry active. Admins: any pantry. Other staff: their assigned pantries."""
     if user.role == "student":
         student = verified_student_for(db, user)
         if student.university_id != pantry.university_id:
@@ -93,24 +94,49 @@ def ensure_can_view_pantry(db: Session, user: User, pantry: Pantry) -> None:
         return
     if user.role not in STAFF_ROLES:
         raise HTTPException(status.HTTP_403_FORBIDDEN, "You do not have permission for this action")
+    ensure_can_manage_pantry(db, user, pantry.pantry_id)
 
 
 # ---------- Which pantries a staff member may manage ----------
 
-def attendant_pantry_ids(db: Session, user: User) -> set[int]:
-    """Pantries this attendant is assigned to (admins assign them: /admin/attendants)."""
+def assigned_pantry_ids(db: Session, user: User) -> set[int]:
+    """Pantries this staff member is assigned to (admins assign them: /admin/pantry-staff)."""
     return set(db.scalars(
         select(PantryAssignment.pantry_id).where(PantryAssignment.user_id == user.user_id)
     ))
 
 
+def attendant_pantry_ids(db: Session, user: User) -> set[int]:
+    """Pantries this attendant is assigned to."""
+    return assigned_pantry_ids(db, user)
+
+
 def managed_pantry_ids(db: Session, user: User) -> set[int] | None:
-    """None means every pantry (admins, pantry managers)."""
-    if user.role in ADMIN_ROLES:
+    """
+    The pantries this user may see and run. None means every pantry (admins only).
+
+    Pantry managers and attendants are limited to the pantries they are assigned to,
+    so an unassigned manager or attendant manages none.
+    """
+    if user.role == "admin":
         return None
     if user.role == "attendant":
         return attendant_pantry_ids(db, user)
+    if user.role == "pantry_manager":
+        return assigned_pantry_ids(db, user)
     return set()
+
+
+def only_managed(stmt, pantry_column, db: Session, user: User):
+    """Adds 'pantry is one this user manages' to a query (no change for admins)."""
+    allowed = managed_pantry_ids(db, user)
+    return stmt if allowed is None else stmt.where(pantry_column.in_(allowed))
+
+
+def ensure_admin(user: User, what: str) -> None:
+    """Shared records (catalogue, bundles, suppliers) affect every pantry, so only admins change them."""
+    if user.role != "admin":
+        raise HTTPException(status.HTTP_403_FORBIDDEN, f"Only admins can change {what}: it is shared by every pantry")
 
 
 def ensure_can_manage_pantry(db: Session, user: User, pantry_id: int) -> None:

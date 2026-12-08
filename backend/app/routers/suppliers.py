@@ -20,6 +20,7 @@ from app.schemas.replenishment_order import (
     ReplenishmentStatus,
 )
 from app.schemas.supplier import SupplierCreate, SupplierResponse, SupplierUpdate
+from app.services import pantry_service as ps
 from app.services import replenishment_service as rs
 from app.services.audit import log_action
 
@@ -76,6 +77,7 @@ def create_supplier(
     db: Session = Depends(get_db),
     user: User = Depends(managers),
 ):
+    ps.ensure_admin(user, "the supplier directory")
     supplier = Supplier(**payload.model_dump(), is_active=True)
     db.add(supplier)
     db.flush()
@@ -99,6 +101,7 @@ def update_supplier(
     db: Session = Depends(get_db),
     user: User = Depends(managers),
 ):
+    ps.ensure_admin(user, "the supplier directory")
     supplier = _get_supplier_or_404(db, supplier_id)
     changes = payload.model_dump(exclude_unset=True)
     if not changes:
@@ -123,6 +126,7 @@ def deactivate_supplier(
     db: Session = Depends(get_db),
     user: User = Depends(managers),
 ):
+    ps.ensure_admin(user, "the supplier directory")
     supplier = _get_supplier_or_404(db, supplier_id)
     supplier.is_active = False
     log_action(db, action="supplier_deactivate", entity_type="supplier", entity_id=supplier_id,
@@ -142,9 +146,10 @@ def list_replenishment_orders(
     order_status: ReplenishmentStatus | None = Query(None, alias="status"),
     page: PageParams = Depends(),
     db: Session = Depends(get_db),
-    _user: User = Depends(managers),
+    user: User = Depends(managers),
 ):
-    stmt = select(ReplenishmentOrder).order_by(ReplenishmentOrder.created_at.desc())
+    stmt = ps.only_managed(select(ReplenishmentOrder).order_by(ReplenishmentOrder.created_at.desc()),
+                           ReplenishmentOrder.pantry_id, db, user)
     if pantry_id is not None:
         stmt = stmt.where(ReplenishmentOrder.pantry_id == pantry_id)
     if supplier_id is not None:
@@ -168,6 +173,7 @@ def create_replenishment_order(
 ):
     if db.get(Pantry, payload.pantry_id) is None:
         raise HTTPException(status.HTTP_400_BAD_REQUEST, "Pantry does not exist")
+    ps.ensure_can_manage_pantry(db, user, payload.pantry_id)
     supplier = db.get(Supplier, payload.supplier_id)
     if supplier is None or not supplier.is_active:
         raise HTTPException(status.HTTP_400_BAD_REQUEST, "Supplier does not exist or is inactive")
@@ -206,8 +212,10 @@ def create_replenishment_order(
 
 @replenishment_router.get("/{replenishment_id}", response_model=ReplenishmentOrderDetail)
 def get_replenishment_order(replenishment_id: int, db: Session = Depends(get_db),
-                            _user: User = Depends(managers)):
-    return rs.to_detail(rs.get_order_or_404(db, replenishment_id))
+                            user: User = Depends(managers)):
+    order = rs.get_order_or_404(db, replenishment_id)
+    ps.ensure_can_manage_pantry(db, user, order.pantry_id)
+    return rs.to_detail(order)
 
 
 @replenishment_router.patch("/{replenishment_id}", response_model=ReplenishmentOrderDetail)
@@ -219,6 +227,7 @@ def update_replenishment_order(
     user: User = Depends(managers),
 ):
     order = rs.get_order_or_404(db, replenishment_id, lock=True)
+    ps.ensure_can_manage_pantry(db, user, order.pantry_id)
     changes = payload.model_dump(exclude_unset=True)
     if "status" in changes:
         rs.change_status(order, changes.pop("status"))
@@ -240,6 +249,7 @@ def receive_replenishment(
 ):
     """Record a delivery: each line is stocked in as a new batch with its expiry date."""
     order = rs.get_order_or_404(db, replenishment_id, lock=True)
+    ps.ensure_can_manage_pantry(db, user, order.pantry_id)
     rs.receive_items(db, order, payload.items, user_id=user.user_id)
     log_action(db, action="replenishment_receive", entity_type="replenishment_order", entity_id=replenishment_id,
                user_id=user.user_id, ip_address=_ip(request),
