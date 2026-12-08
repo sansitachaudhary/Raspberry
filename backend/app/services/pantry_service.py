@@ -12,6 +12,7 @@ from sqlalchemy.orm import Session
 from app.core.config import settings
 from app.core.deps import get_current_student, require_verified_student
 from app.models.pantry import Pantry
+from app.models.pantry_assignment import PantryAssignment
 from app.models.student import Student
 from app.models.user import User
 from app.schemas.pantry import PantryAdminResponse, PantryResponse
@@ -97,16 +98,10 @@ def ensure_can_view_pantry(db: Session, user: User, pantry: Pantry) -> None:
 # ---------- Which pantries a staff member may manage ----------
 
 def attendant_pantry_ids(db: Session, user: User) -> set[int]:
-    """
-    Pantries this attendant is assigned to.
-
-    Attendant assignment belongs to the orders/receipts module (Person 3, task 8).
-    When their model exists, replace the body with a query, e.g.:
-        return set(db.scalars(select(AttendantAssignment.pantry_id)
-                              .where(AttendantAssignment.user_id == user.user_id)))
-    Until then attendants manage no pantries: denying by default is the safe choice.
-    """
-    return set()
+    """Pantries this attendant is assigned to (admins assign them: /admin/attendants)."""
+    return set(db.scalars(
+        select(PantryAssignment.pantry_id).where(PantryAssignment.user_id == user.user_id)
+    ))
 
 
 def managed_pantry_ids(db: Session, user: User) -> set[int] | None:

@@ -158,15 +158,9 @@ There are 13 tests, covering scanning, stock-in, expired stock, adjustments, rec
 3. For promo codes, call `offer_service.compute_discount(offer, subtotal, line_totals)` at order time.
    `/offers/validate` is only a cart preview. For bundles, `offer_service.bundle_available_quantity(db, bundle_id, pantry)`.
 
-4. **Attendant assignment (your task 8):** once you add the attendant ↔ pantry table, fill in this one function and every
-   inventory endpoint and alert list scopes itself automatically:
-   ```python
-   # app/services/pantry_service.py
-   def attendant_pantry_ids(db, user) -> set[int]:
-       return set(db.scalars(select(AttendantAssignment.pantry_id)
-                             .where(AttendantAssignment.user_id == user.user_id)))
-   ```
-   (Rename to whatever your model is called. `test_attendant_manages_stock_only_at_assigned_pantry` shows the expected behaviour.)
+4. **Attendant assignment (task 8): done.** `pantry_assignments` links attendants to pantries, admins and pantry
+   managers manage it at `/admin/attendants`, and `attendant_pantry_ids` in `pantry_service.py` reads it, so
+   inventory, alerts, the order queue and pickup all scope themselves. Tests: `tests/test_attendant_assignments.py`.
 
 **Frontend teammate.**
 - The pantry QR contains `SCP-PANTRY:<token>`. Make sure `src/utils/qrPayload.ts` sends the scanned text as-is to `POST /pantries/scan` (or change `PANTRY_QR_PREFIX`).
@@ -180,7 +174,7 @@ There are 13 tests, covering scanning, stock-in, expired stock, adjustments, rec
 | --- | --- | --- |
 | 1 | Pantry CRUD + QR/code scanning | Done |
 | 2 | Catalogue APIs, categories, search, pagination | Done |
-| 3 | Pantry-specific inventory listing/updates | Done (attendants scoped to their assigned pantries) |
+| 3 | Pantry-specific inventory listing/updates | Done (attendants scoped to their assigned pantries via `pantry_assignments`) |
 | 4 | Stock adjustment + transaction history | Done (`adjust`, `reconcile`, `movements`) |
 | 5 | Replenishment and stock receiving | Done (suppliers, restock orders, `receive`, recommendations) |
 | 6 | Batch-based expiry checking | Done (FEFO, `sellable` excludes expired, `write-off-expired`) |
@@ -192,7 +186,7 @@ There are 13 tests, covering scanning, stock-in, expired stock, adjustments, rec
 
 ## Not done yet (good next steps)
 
-- **Per-pantry scoping for pantry managers:** a pantry manager can currently manage every pantry. Once the attendant assignment table exists, `managed_pantry_ids` in `pantry_service.py` can use it for managers too.
+- **Per-pantry scoping for pantry managers:** a pantry manager can currently manage every pantry. The `pantry_assignments` table could scope managers too, in `managed_pantry_ids` in `pantry_service.py`.
 - **Scheduled alerts:** call `POST /admin/alerts/notify` from a cron job. It's safe to repeat, because it skips alerts that already have an unread notification.
 
 ## Running the frontend against this backend (API mode)
@@ -250,6 +244,7 @@ The frontend has two modes. `mock` (the default) uses the demo data in the brows
 | Order history, receipt | `GET /orders`, `GET /orders/{id}/receipt` (only the student who ordered gets the pickup QR, and only until it is used) |
 | Admin orders, attendant queue | `GET /admin/orders`, `POST /admin/orders/{id}/ready` |
 | Pickup counter (admin "Pickup", attendant "Verify & Handover") | `POST /admin/orders/lookup`, then `POST /admin/orders/pickup` |
+| Admin pantries: Attendants box | `GET /admin/attendants`, `PUT` / `DELETE /admin/attendants/{user_id}/pantries/{pantry_id}` |
 
 The code is in `frontend/src/services/api/` (`backend2Api.ts` and `ordersApi.ts` map server data to the frontend's existing types, so pages barely changed), `frontend/src/services/apiClient.ts` and the API branches in `frontend/src/store/useAppStore.ts`.
 
@@ -259,7 +254,7 @@ The code is in `frontend/src/services/api/` (`backend2Api.ts` and `ordersApi.ts`
 - **The counter scans the receipt QR** (`SCP-RECEIPT:<token>`), not the receipt number, so a receipt number read aloud can't be used to collect someone else's order.
 - **Analytics** still use the in-browser demo data.
 - **Student registration and ID verification** are not wired: use the seeded accounts (Person 1's APIs).
-- **Attendants see no pantries** until assignments exist: `attendant_pantry_ids` in `pantry_service.py` still returns an empty set, so the console shows "No pantries are assigned".
+- **Attendants see only the pantries they are assigned to.** Assign them on the admin Pantries page (each pantry card has an Attendants box). The seed assigns the demo attendant to Vivekananda Hostel Pantry; run `python scripts/seed_demo.py` again on an older database to add that assignment.
 - **Reloading the page signs you out.** The token is kept in memory only, on purpose, not in local storage.
 - **Expiry dates are per batch,** so the admin inventory expiry field is read-only. New stock gets its date from Restock or Fresh Batch.
 - **An offer's discount type** can't be changed after it is created (the update API ignores it).

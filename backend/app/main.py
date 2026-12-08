@@ -7,6 +7,7 @@ from app.core.config import settings
 from app.routers import (
     admin,
     alerts,
+    attendants,
     auth,
     inventory,
     offers,
@@ -69,6 +70,7 @@ app.include_router(offers.admin_router, prefix=API_PREFIX)
 app.include_router(offers.bundles_admin_router, prefix=API_PREFIX)
 app.include_router(orders.router, prefix=API_PREFIX)
 app.include_router(orders.staff_router, prefix=API_PREFIX)
+app.include_router(attendants.router, prefix=API_PREFIX)
 
 
 # Root endpoint

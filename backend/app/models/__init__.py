@@ -3,6 +3,7 @@ from app.models.hostel import Hostel
 from app.models.user import User
 from app.models.student import Student
 from app.models.pantry import Pantry
+from app.models.pantry_assignment import PantryAssignment
 from app.models.product import Product
 from app.models.inventory import Inventory
 from app.models.order import Order

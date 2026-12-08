@@ -14,7 +14,8 @@ Creates demo accounts, all with the password below (local development only):
     kavya.ops@campuspantry.demo      admin
 
 Data comes from scripts/demo_data.json (exported from frontend/src/data/mockData.ts).
-Runs once: if the demo university already exists, nothing is changed.
+Runs once: if the demo university already exists, nothing else is changed. Each run does make sure
+the demo attendant is assigned to their pantry (databases seeded before assignments existed need it).
 """
 import json
 import sys
@@ -35,6 +36,7 @@ from app.models.inventory import Inventory  # noqa: E402
 from app.models.inventory_batch import InventoryBatch  # noqa: E402
 from app.models.offer import Offer  # noqa: E402
 from app.models.pantry import Pantry  # noqa: E402
+from app.models.pantry_assignment import PantryAssignment  # noqa: E402
 from app.models.product import Product  # noqa: E402
 from app.models.student import Student  # noqa: E402
 from app.models.university import University  # noqa: E402
@@ -59,13 +61,31 @@ def end_of_local_day(day: date) -> datetime:
     return datetime.combine(day, time(23, 59, 59), tzinfo=LOCAL_TZ).astimezone(timezone.utc)
 
 
+def assign_demo_attendant(db, data: dict) -> None:
+    """Assign the demo attendant to the pantry the frontend's demo data gives them. Commits."""
+    staff = data["attendant"]
+    pantry_code = next(p["code"] for p in data["pantries"] if p["id"] == staff["assignedPantryId"]).upper()
+    user = db.scalar(select(User).where(User.email == staff["email"].lower()))
+    pantry = db.scalar(select(Pantry).where(Pantry.code == pantry_code))
+    if user is None or pantry is None:
+        db.commit()
+        return
+    exists = db.scalar(select(PantryAssignment).where(
+        PantryAssignment.user_id == user.user_id, PantryAssignment.pantry_id == pantry.pantry_id))
+    if exists is None:
+        db.add(PantryAssignment(user_id=user.user_id, pantry_id=pantry.pantry_id))
+        print(f"Assigned {staff['name']} to {pantry.name}.")
+    db.commit()
+
+
 def main() -> None:
     data = json.loads(DATA_FILE.read_text(encoding="utf-8"))
     db = SessionLocal()
     try:
         first_uni = data["universities"][0]["name"]
         if db.scalar(select(University).where(University.name == first_uni)):
-            print(f"'{first_uni}' already exists: demo data is already loaded. Nothing changed.")
+            print(f"'{first_uni}' already exists: demo data is already loaded.")
+            assign_demo_attendant(db, data)
             return
 
         now = datetime.now(timezone.utc)
@@ -181,7 +201,8 @@ def main() -> None:
         for staff, role in ((data["attendant"], "attendant"), (data["admin"], "admin")):
             db.add(User(name=staff["name"], email=staff["email"].lower(), password_hash=password_hash, role=role))
 
-        db.commit()
+        db.flush()
+        assign_demo_attendant(db, data)
         print(
             f"Loaded {len(uni_ids)} universities, {len(hostel_ids)} hostels, {len(pantry_ids)} pantries, "
             f"{len(product_ids)} products, {stocked} stocked items ({expired_rows} already expired), "

@@ -1,9 +1,10 @@
-import React, { useState } from 'react';
+import React, { useEffect, useState } from 'react';
 import { Clock, Edit2, MapPin, Plus, QrCode, Trash2 } from 'lucide-react';
 import { UNIVERSITIES } from '@/data/mockData';
 import { Pantry } from '@/types';
 import { useAppStore } from '@/store/useAppStore';
-import { isApiMode } from '@/services/apiClient';
+import { isApiMode, normalizeApiError } from '@/services/apiClient';
+import { attendantsApi, PantryAttendant } from '@/services/api/attendantsApi';
 import { Badge } from '@/components/common/Badge';
 import { Button } from '@/components/common/Button';
 import { Card } from '@/components/common/Card';
@@ -11,6 +12,7 @@ import { EmptyState } from '@/components/common/EmptyState';
 import { Modal } from '@/components/common/Modal';
 import { QrCodeView } from '@/components/common/QrCodeView';
 import { PantryFormModal } from '@/components/admin/PantryFormModal';
+import { PantryAttendants } from '@/components/admin/PantryAttendants';
 
 export const AdminPantriesPage: React.FC = () => {
   const pantries = useAppStore((s) => s.pantries);
@@ -22,6 +24,35 @@ export const AdminPantriesPage: React.FC = () => {
   const [editingPantry, setEditingPantry] = useState<Pantry | null>(null);
   const [qrModalPantry, setQrModalPantry] = useState<Pantry | null>(null);
   const [actionMessage, setActionMessage] = useState<string | null>(null);
+  const apiMode = isApiMode();
+  const [attendants, setAttendants] = useState<PantryAttendant[]>([]);
+  const [attendantError, setAttendantError] = useState<string | null>(null);
+  const [busyPantryId, setBusyPantryId] = useState<string | null>(null);
+
+  useEffect(() => {
+    if (!apiMode) return;
+    attendantsApi
+      .list()
+      .then(setAttendants)
+      .catch((err) => setAttendantError(normalizeApiError(err).message));
+  }, [apiMode]);
+
+  const changeAssignment = async (pantry: Pantry, attendantId: string, assign: boolean) => {
+    const name = attendants.find((a) => a.id === attendantId)?.name ?? 'Attendant';
+    setBusyPantryId(pantry.id);
+    setAttendantError(null);
+    try {
+      const updated = assign
+        ? await attendantsApi.assign(attendantId, pantry.id)
+        : await attendantsApi.unassign(attendantId, pantry.id);
+      setAttendants((list) => list.map((a) => (a.id === updated.id ? updated : a)));
+      setActionMessage(assign ? `${name} assigned to ${pantry.name}.` : `${name} removed from ${pantry.name}.`);
+    } catch (err) {
+      setAttendantError(normalizeApiError(err).message);
+    } finally {
+      setBusyPantryId(null);
+    }
+  };
 
   return (
     <div className="space-y-6">
@@ -42,6 +73,7 @@ export const AdminPantriesPage: React.FC = () => {
           Add Campus Pantry
         </Button>
       </div>
+      {attendantError && <p role="alert" className="rounded-control border border-status-danger/25 bg-status-danger-bg px-3 py-2 text-sm font-medium text-status-danger">{attendantError}</p>}
       {actionMessage && <p role="status" aria-live="polite" className="rounded-control border border-status-success/20 bg-status-success-bg px-3 py-2 text-sm font-medium text-status-success">{actionMessage}</p>}
 
       <div className="grid gap-4 md:grid-cols-2 xl:grid-cols-3">
@@ -83,10 +115,22 @@ export const AdminPantriesPage: React.FC = () => {
                     <Clock className="h-3.5 w-3.5 text-ink-muted" />
                     {pantry.operatingHours}
                   </p>
-                  <p className="text-[11px] text-ink-muted">
-                    Attendant: {pantry.attendantName}
-                  </p>
+                  {!apiMode && (
+                    <p className="text-[11px] text-ink-muted">
+                      Attendant: {pantry.attendantName}
+                    </p>
+                  )}
                 </div>
+                {apiMode && (
+                  <PantryAttendants
+                    pantryId={pantry.id}
+                    pantryName={pantry.name}
+                    attendants={attendants}
+                    busy={busyPantryId === pantry.id}
+                    onAssign={(id) => void changeAssignment(pantry, id, true)}
+                    onUnassign={(id) => void changeAssignment(pantry, id, false)}
+                  />
+                )}
               </div>
 
               <div className="mt-5 flex flex-wrap gap-2 border-t border-surface-border pt-4">
