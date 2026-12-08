@@ -629,3 +629,39 @@ def test_collected_order_names_who_handed_it_over(db, shop):
         _, receipt = _ready_order(db, shop, client)
         res = client.post(f"{API}/admin/orders/pickup", json={"code": receipt.qr_code_token})
     assert res.json()["collected_by_name"] == "Manoj Manager"
+
+
+# ---------- Voiding receipts (for the order cancel / refund flow) ----------
+
+def test_voided_receipt_cannot_be_collected_and_hides_the_qr(db, shop):
+    with api_as(db, shop.manager) as client:
+        order, receipt = _ready_order(db, shop, client)
+    voided = receipt_service.void_receipt(db, order.order_id)
+    db.commit()
+    assert voided.redemption_status == "void"
+
+    with api_as(db, shop.manager) as client:
+        res = client.post(f"{API}/admin/orders/pickup", json={"code": receipt_service.qr_payload(receipt)})
+        assert res.status_code == 409
+        assert "cancelled" in res.json()["detail"]
+    with api_as(db, shop.student_user) as client:
+        assert client.get(f"{API}/orders/{order.order_id}/receipt").json()["qr_payload"] is None
+    assert _fresh(db, Order, order.order_id).status == "ready"   # the order itself is the caller's to change
+
+
+def test_voiding_twice_changes_nothing_and_unpaid_orders_have_no_receipt(db, shop):
+    order = _paid_order(db, shop)
+    first = receipt_service.void_receipt(db, order.order_id)
+    again = receipt_service.void_receipt(db, order.order_id)
+    assert first.receipt_id == again.receipt_id and again.redemption_status == "void"
+    assert receipt_service.void_receipt(db, _place_order(db, shop, noodles=1, juice=0).order_id) is None
+
+
+def test_collected_receipt_cannot_be_voided(db, shop):
+    with api_as(db, shop.manager) as client:
+        order, receipt = _ready_order(db, shop, client)
+        assert client.post(f"{API}/admin/orders/pickup",
+                           json={"code": receipt_service.qr_payload(receipt)}).status_code == 200
+    with pytest.raises(receipt_service.ReceiptAlreadyCollected):
+        receipt_service.void_receipt(db, order.order_id)
+    assert _receipt(db, order.order_id).redemption_status == "redeemed"
