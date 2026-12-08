@@ -8,6 +8,7 @@ from app.database.connection import get_db
 from app.models.product import Product
 from app.models.user import User
 from app.schemas.product import ProductCreate, ProductResponse, ProductUpdate
+from app.services import pantry_service as ps
 from app.services.audit import log_action
 
 router = APIRouter(prefix="/products", tags=["Catalogue"])
@@ -71,6 +72,7 @@ def create_product(
     db: Session = Depends(get_db),
     user: User = Depends(managers),
 ):
+    ps.ensure_admin(user, "the product catalogue")
     product = Product(**payload.model_dump(), is_active=True)
     db.add(product)
     db.flush()
@@ -94,6 +96,7 @@ def update_product(
     db: Session = Depends(get_db),
     user: User = Depends(managers),
 ):
+    ps.ensure_admin(user, "the product catalogue")
     product = _get_product_or_404(db, product_id)
     changes = payload.model_dump(exclude_unset=True)
     if not changes:
@@ -117,6 +120,7 @@ def deactivate_product(
     db: Session = Depends(get_db),
     user: User = Depends(managers),
 ):
+    ps.ensure_admin(user, "the product catalogue")
     """Soft delete: past orders reference this product, so it is never hard-deleted."""
     product = _get_product_or_404(db, product_id)
     product.is_active = False

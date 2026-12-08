@@ -15,7 +15,8 @@ Creates demo accounts, all with the password below (local development only):
 
 Data comes from scripts/demo_data.json (exported from frontend/src/data/mockData.ts).
 Runs once: if the demo university already exists, nothing else is changed. Each run does make sure
-the demo attendant is assigned to their pantry (databases seeded before assignments existed need it).
+the demo attendant (and the demo pantry manager from seed_verification.py, if present) is assigned
+to their pantry: databases seeded before assignments existed need it.
 """
 import json
 import sys
@@ -61,20 +62,29 @@ def end_of_local_day(day: date) -> datetime:
     return datetime.combine(day, time(23, 59, 59), tzinfo=LOCAL_TZ).astimezone(timezone.utc)
 
 
+# Demo pantry manager created by scripts/seed_verification.py, if that script was run.
+DEMO_MANAGER_EMAIL = "meera.manager@campuspantry.demo"
+
+
 def assign_demo_attendant(db, data: dict) -> None:
-    """Assign the demo attendant to the pantry the frontend's demo data gives them. Commits."""
+    """
+    Assign the demo attendant (and the demo pantry manager, if that account exists) to the pantry
+    the frontend's demo data gives the attendant. Managers and attendants only see their assigned
+    pantries. Safe to run again. Commits.
+    """
     staff = data["attendant"]
     pantry_code = next(p["code"] for p in data["pantries"] if p["id"] == staff["assignedPantryId"]).upper()
-    user = db.scalar(select(User).where(User.email == staff["email"].lower()))
     pantry = db.scalar(select(Pantry).where(Pantry.code == pantry_code))
-    if user is None or pantry is None:
-        db.commit()
-        return
-    exists = db.scalar(select(PantryAssignment).where(
-        PantryAssignment.user_id == user.user_id, PantryAssignment.pantry_id == pantry.pantry_id))
-    if exists is None:
-        db.add(PantryAssignment(user_id=user.user_id, pantry_id=pantry.pantry_id))
-        print(f"Assigned {staff['name']} to {pantry.name}.")
+    if pantry is not None:
+        for email in (staff["email"].lower(), DEMO_MANAGER_EMAIL):
+            user = db.scalar(select(User).where(User.email == email))
+            if user is None:
+                continue
+            exists = db.scalar(select(PantryAssignment).where(
+                PantryAssignment.user_id == user.user_id, PantryAssignment.pantry_id == pantry.pantry_id))
+            if exists is None:
+                db.add(PantryAssignment(user_id=user.user_id, pantry_id=pantry.pantry_id))
+                print(f"Assigned {user.name} to {pantry.name}.")
     db.commit()
 
 

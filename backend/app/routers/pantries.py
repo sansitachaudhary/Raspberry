@@ -52,6 +52,7 @@ def list_pantries(
         student = ps.verified_student_for(db, user)
         stmt = stmt.where(Pantry.university_id == student.university_id, Pantry.is_active.is_(True))
     elif user.role in ps.STAFF_ROLES:
+        stmt = ps.only_managed(stmt, Pantry.pantry_id, db, user)
         if university_id is not None:
             stmt = stmt.where(Pantry.university_id == university_id)
     else:
@@ -153,9 +154,9 @@ def admin_list_pantries(
     search: str | None = Query(None, max_length=100),
     page: PageParams = Depends(),
     db: Session = Depends(get_db),
-    _user: User = Depends(managers),
+    user: User = Depends(managers),
 ):
-    stmt = select(Pantry).order_by(Pantry.name)
+    stmt = ps.only_managed(select(Pantry).order_by(Pantry.name), Pantry.pantry_id, db, user)
     if university_id is not None:
         stmt = stmt.where(Pantry.university_id == university_id)
     if is_active is not None:
@@ -202,8 +203,10 @@ def create_pantry(
 
 
 @admin_router.get("/{pantry_id}", response_model=PantryAdminResponse)
-def admin_get_pantry(pantry_id: int, db: Session = Depends(get_db), _user: User = Depends(managers)):
-    return ps.to_admin(ps.get_pantry_or_404(db, pantry_id))
+def admin_get_pantry(pantry_id: int, db: Session = Depends(get_db), user: User = Depends(managers)):
+    pantry = ps.get_pantry_or_404(db, pantry_id)
+    ps.ensure_can_manage_pantry(db, user, pantry_id)
+    return ps.to_admin(pantry)
 
 
 @admin_router.patch("/{pantry_id}", response_model=PantryAdminResponse)
@@ -215,6 +218,7 @@ def update_pantry(
     user: User = Depends(managers),
 ):
     pantry = ps.get_pantry_or_404(db, pantry_id)
+    ps.ensure_can_manage_pantry(db, user, pantry_id)
     changes = payload.model_dump(exclude_unset=True)
 
     if "code" in changes and _code_taken(db, changes["code"], exclude_id=pantry_id):
@@ -264,8 +268,9 @@ def deactivate_pantry(
     response_class=Response,
     responses={200: {"content": {"image/png": {}}, "description": "Printable pantry QR code"}},
 )
-def pantry_qr_image(pantry_id: int, db: Session = Depends(get_db), _user: User = Depends(managers)):
+def pantry_qr_image(pantry_id: int, db: Session = Depends(get_db), user: User = Depends(managers)):
     pantry = ps.get_pantry_or_404(db, pantry_id)
+    ps.ensure_can_manage_pantry(db, user, pantry_id)
     return Response(
         content=ps.render_qr_png(ps.qr_payload(pantry)),
         media_type="image/png",
