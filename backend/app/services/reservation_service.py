@@ -7,6 +7,7 @@ from sqlalchemy.orm import Session, selectinload
 from app.models.order import Order
 from app.models.inventory import Inventory
 from app.models.inventory_transaction import InventoryTransaction
+from app.services.notification_service import notify
 
 
 def expire_reservations(
@@ -95,6 +96,9 @@ def expire_reservations(
 
             # Mark the order as expired.
             order.status = "expired"
+            notify(db, order.student.user_id, "order_expired", "Order reservation expired",
+                   f"Order reference #{order.order_id} expired and its reserved items were released. Check your payment status for any payment update.",
+                   "order", order.order_id)
             expired_count += 1
 
         # Commit stock updates, transactions and order statuses together.

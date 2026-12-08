@@ -15,6 +15,7 @@ from app.models.verification_attempt import VerificationAttempt
 from app.services.audit import log_action
 from app.services.email_sender import EmailDeliveryError, send_otp_email
 from app.services.id_verification import verification_expiry
+from app.services.notification_service import notify
 
 
 def _now() -> datetime:
@@ -220,4 +221,7 @@ def confirm_email_otp(db: Session, user: User, student: Student, code: str) -> N
     ))
     log_action(db, action="student_verified", entity_type="student", entity_id=student.student_id,
                user_id=user.user_id, description="method=institutional_email")
+    notify(db, user.user_id, "email_verification_approved", "Institutional email verified",
+           "Your institutional email has been verified successfully.",
+           "student", student.student_id)
     db.commit()

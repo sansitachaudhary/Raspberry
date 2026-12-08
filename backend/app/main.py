@@ -6,11 +6,13 @@ from fastapi.middleware.cors import CORSMiddleware
 from app.core.config import settings
 from app.routers import (
     admin,
+    analytics,
     alerts,
     attendants,
     auth,
     inventory,
     offers,
+    notifications,
     orders,
     pantries,
     payments,
@@ -51,10 +53,12 @@ app.add_middleware(
 
 API_PREFIX = "/api/v1"   # matches VITE_API_BASE_URL in the frontend's .env.example
 app.include_router(auth.router, prefix=API_PREFIX)
+app.include_router(notifications.router, prefix=API_PREFIX)
 app.include_router(universities.router, prefix=API_PREFIX)
 app.include_router(students.router, prefix=API_PREFIX)
 app.include_router(payments.router, prefix=API_PREFIX)
 app.include_router(admin.router, prefix=API_PREFIX)
+app.include_router(analytics.router, prefix=API_PREFIX)
 
 # Backend 2: pantries, catalogue, inventory, alerts, suppliers, offers
 app.include_router(pantries.router, prefix=API_PREFIX)
