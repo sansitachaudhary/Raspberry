@@ -30,6 +30,7 @@ from app.services.audit import log_action
 from app.services.receipt_service import qr_payload, token_from_scan
 from app.models.inventory_transaction import InventoryTransaction
 from app.services.refund_service import process_refund
+from app.services.notification_service import notify
 
 OPEN_QUEUE_STATUSES = ("confirmed", "ready")
 
@@ -187,6 +188,9 @@ def mark_ready(db: Session, user: User, order_id: int, ip_address: str | None = 
         order.ready_at = _now()
         log_action(db, action="order_ready", entity_type="order", entity_id=order.order_id,
                    user_id=user.user_id, ip_address=ip_address)
+        notify(db, order.student.user_id, "order_ready", "Order ready for collection",
+               f"Order reference #{order.order_id} is ready for collection at {order.pantry.name}.",
+               "order", order.order_id)
         db.commit()
     except Exception:
         db.rollback()

@@ -6,7 +6,8 @@ from sqlalchemy import (
     Text,
     Boolean,
     DateTime,
-    ForeignKey
+    ForeignKey,
+    Index,
 )
 from sqlalchemy.orm import relationship
 from sqlalchemy.sql import func
@@ -16,6 +17,11 @@ from app.database.base import Base
 
 class Notification(Base):
     __tablename__ = "notifications"
+    __table_args__ = (
+        Index("ix_notifications_user_created", "user_id", "created_at"),
+        Index("ix_notifications_user_read", "user_id", "is_read"),
+        Index("uq_notifications_event_key", "event_key", unique=True),
+    )
 
     notification_id = Column(
         Integer,
@@ -54,6 +60,11 @@ class Notification(Base):
         nullable=True
     )
 
+    event_key = Column(
+        String(255),
+        nullable=True,
+    )
+
     is_read = Column(
         Boolean,
         default=False,
@@ -62,7 +73,8 @@ class Notification(Base):
 
     created_at = Column(
         DateTime(timezone=True),
-        server_default=func.now()
+        server_default=func.now(),
+        nullable=False,
     )
 
     read_at = Column(

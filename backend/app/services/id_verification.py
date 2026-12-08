@@ -12,6 +12,21 @@ from app.services.audit import log_action
 from app.services.id_matching import match_id_card
 from app.services.id_storage import delete_id_image, read_and_validate_id_image, save_id_image
 from app.services.ocr import extract_text
+from app.services.notification_service import notify
+
+
+# What the student is told about the automatic result: (notification type, title, message).
+# The types match the ones admin decisions use, so the app has fewer cases to handle.
+_RESULT_NOTICES = {
+    "verified": ("id_card_verification_approved", "ID-card verification approved",
+                 "Your student ID card matched university records. You can now shop at campus pantries."),
+    "under_review": ("id_card_verification_under_review", "ID card sent for review",
+                     "We couldn't confirm your ID card automatically, so a pantry admin will check it. "
+                     "We'll let you know once it's decided."),
+    "rejected": ("id_card_verification_rejected", "ID-card verification update",
+                 "Your ID card could not be verified: {reason}"),
+}
+
 
 def verification_expiry(db: Session, student: Student) -> datetime:
     """Verified for VERIFICATION_VALID_DAYS, but never beyond the course end date in the registry."""
@@ -77,6 +92,10 @@ def verify_with_id_card(db: Session, student: Student, file: UploadFile,
                entity_id=student.student_id, user_id=student.user_id,
                description=result.reason, ip_address=ip_address)
     try:
+        db.flush()   # gives the attempt its id, which the notification links to
+        kind, title, message = _RESULT_NOTICES[result.decision]
+        notify(db, student.user_id, kind, title, message.format(reason=result.reason),
+               "verification_attempt", attempt.attempt_id)
         db.commit()
     except Exception:
         db.rollback()

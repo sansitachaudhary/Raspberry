@@ -16,6 +16,7 @@ from app.models.verification_attempt import VerificationAttempt
 from app.services.audit import log_action
 from app.services.id_storage import delete_id_image
 from app.services.id_verification import verification_expiry
+from app.services.notification_service import notify
 
 router = APIRouter(prefix="/admin", tags=["Admin"])
 require_admin = require_roles("admin")
@@ -121,6 +122,9 @@ def approve_verification(
     log_action(db, action="student_verified", entity_type="student", entity_id=student.student_id,
                user_id=admin.user_id, description=f"method=id_card; attempt={attempt.attempt_id}",
                ip_address=_client_ip(request))
+    notify(db, student.user_id, "id_card_verification_approved", "ID-card verification approved",
+           "Your student ID-card verification has been approved.",
+           "verification_attempt", attempt.attempt_id)
     db.commit()
 
     # Delete the ID photo only after the decision is safely saved.
@@ -159,6 +163,9 @@ def reject_verification(
                entity_id=student.student_id, user_id=admin.user_id,
                description=f"method=id_card; attempt={attempt.attempt_id}; reason={reason}",
                ip_address=_client_ip(request))
+    notify(db, student.user_id, "id_card_verification_rejected", "ID-card verification update",
+           f"Your student ID-card verification was not approved. Reason: {reason[:500]}",
+           "verification_attempt", attempt.attempt_id)
     db.commit()
 
     delete_id_image(document_path)

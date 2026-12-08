@@ -3,6 +3,7 @@ from app.models.hostel import Hostel
 from app.models.user import User
 from app.models.student import Student
 from app.models.pantry import Pantry
+from app.models.pantry_assignment import PantryAssignment
 from app.models.product import Product
 from app.models.inventory import Inventory
 from app.models.order import Order
@@ -19,6 +20,7 @@ from app.models.supplier import Supplier
 from app.models.replenishment_order import ReplenishmentOrder
 from app.models.replenishment_order_item import ReplenishmentOrderItem
 from app.models.notification import Notification
+from app.models.admin_university_assignment import AdminUniversityAssignment
 from app.models.email_otp import EmailOTP
 from app.models.student_registry import StudentRegistryRecord
 from app.models.verification_attempt import VerificationAttempt

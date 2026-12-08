@@ -63,7 +63,7 @@ export const AttendantOverviewPage: React.FC = () => {
               {pantry?.name || 'Pantry Counter'}
             </h1>
             <p className="text-xs text-ink-secondary">
-              {pantry?.location} • Shift: {attendantAccount?.shift}
+              {[pantry?.location, attendantAccount?.shift ? `Shift: ${attendantAccount.shift}` : ''].filter(Boolean).join(' • ')}
             </p>
           </div>
           <Button

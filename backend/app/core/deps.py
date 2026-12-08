@@ -59,6 +59,9 @@ def get_current_student(user: User = Depends(require_roles("student"))) -> Stude
 def expire_verification_if_due(student: Student, db: Session) -> None:
     """If a verified student's validity date has passed, mark them expired."""
     valid_until = student.verification_valid_until
+    if valid_until is not None and valid_until.tzinfo is None:
+        # SQLite test databases return naive values for timezone-aware columns.
+        valid_until = valid_until.replace(tzinfo=timezone.utc)
     if (
         student.verification_status == "verified"
         and valid_until is not None

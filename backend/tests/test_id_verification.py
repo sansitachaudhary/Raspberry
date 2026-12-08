@@ -8,7 +8,8 @@ from fastapi import HTTPException, UploadFile
 from fastapi.testclient import TestClient
 from PIL import Image, ImageDraw, ImageFont
 from sqlalchemy.orm import Session
-
+from sqlalchemy import select
+from app.models.notification import Notification
 from app.core.config import settings
 from app.core.security import create_access_token
 from app.database.connection import engine, get_db
@@ -203,13 +204,62 @@ def test_verified_student_cannot_upload_again(db, student, upload_dir):
     assert exc.value.status_code == 409
 
 
+
+def student_notifications(db, student):
+    return db.scalars(select(Notification).where(Notification.user_id == student.user_id)).all()
+
+
+@pytest.mark.parametrize("registry_name, expected_type", [
+    ("Rahul Sharma", "id_card_verification_approved"),       # card matches -> verified
+    (None, "id_card_verification_under_review"),             # no registry record -> review
+    ("Priya Verma", "id_card_verification_rejected"),        # different name -> rejected
+])
+def test_student_is_notified_of_the_automatic_result(db, student, upload_dir, monkeypatch,
+                                                     registry_name, expected_type):
+    if registry_name:
+        add_registry(db, student, name=registry_name)
+    fake_ocr(monkeypatch, CARD_TEXT.format(roll=student.enrollment_number))
+
+    attempt = id_verification.verify_with_id_card(db, student, image_upload())
+
+    [notice] = student_notifications(db, student)
+    assert notice.notification_type == expected_type
+    assert notice.related_entity_id == attempt.attempt_id
+
+
+def test_rejection_notice_tells_the_student_why(db, student, upload_dir, monkeypatch):
+    add_registry(db, student, valid_until=date.today() - timedelta(days=1))
+    fake_ocr(monkeypatch, CARD_TEXT.format(roll=student.enrollment_number))
+
+    id_verification.verify_with_id_card(db, student, image_upload())
+
+    [notice] = student_notifications(db, student)
+    assert "course has ended" in notice.message
+
+
+def test_failed_upload_sends_no_notification(db, student):
+    with pytest.raises(HTTPException):
+        id_verification.verify_with_id_card(db, student, UploadFile(filename="x", file=io.BytesIO(b"nope")))
+    assert student_notifications(db, student) == []
+
+    
 # ---------- real OCR (skipped if Tesseract isn't installed) ----------
 
 @pytest.mark.skipif(not ocr_available(), reason="Tesseract is not installed")
+
+def load_font(size: int):
+    """Arial on Windows, DejaVu on Linux (CI), else Pillow's built-in font."""
+    for name in ("arial.ttf", "DejaVuSans.ttf"):
+        try:
+            return ImageFont.truetype(name, size)
+        except OSError:
+            continue
+    return ImageFont.load_default(size=size)
+
 def test_ocr_reads_a_generated_card():
     card = Image.new("RGB", (1000, 300), "white")
     draw = ImageDraw.Draw(card)
-    font = ImageFont.truetype("arial.ttf", 40)
+    font = load_font(40)
     draw.text((40, 60), "Name: Rahul Sharma", font=font, fill="black")
     draw.text((40, 160), "Enrollment No: 2026CS123", font=font, fill="black")
 

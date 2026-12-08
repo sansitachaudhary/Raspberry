@@ -4,6 +4,8 @@ from sqlalchemy.exc import IntegrityError
 from sqlalchemy.orm import Session
 
 from app.core.deps import get_current_user
+from app.core.config import settings
+from app.core.rate_limit import client_ip, limiter
 from app.core.security import create_access_token, hash_password, verify_password
 from app.database.connection import get_db
 from app.models.hostel import Hostel
@@ -35,6 +37,7 @@ def _token_response(user: User) -> TokenResponse:
 
 @router.post("/register", response_model=TokenResponse, status_code=status.HTTP_201_CREATED)
 def register_student(payload: StudentRegisterRequest, request: Request, db: Session = Depends(get_db)):
+    limiter.hit(f"register-ip:{client_ip(request)}", settings.REGISTER_LIMIT_PER_IP, 3600)
     email = payload.email.lower()
 
     if db.scalar(select(User).where(User.email == email)):
@@ -86,12 +89,23 @@ def register_student(payload: StudentRegisterRequest, request: Request, db: Sess
 
 @router.post("/login", response_model=TokenResponse)
 def login(payload: LoginRequest, request: Request, db: Session = Depends(get_db)):
-    user = db.scalar(select(User).where(User.email == payload.email.lower()))
+    email = payload.email.lower()
+    # Two limits: one per IP (one attacker trying many accounts) and one per account
+    # (many IPs guessing one password). Campus Wi-Fi shares an IP, so the IP limit is generous.
+    limiter.hit(f"login-ip:{client_ip(request)}", settings.LOGIN_LIMIT_PER_IP, 60)
+    failure_key = f"login-fail:{email}"
+    failure_window = settings.LOGIN_FAILURE_WINDOW_MINUTES * 60
+    limiter.check(failure_key, settings.LOGIN_FAILURES_PER_EMAIL, failure_window)
+
+    user = db.scalar(select(User).where(User.email == email))
 
     password_ok = verify_password(payload.password, user.password_hash if user else _DUMMY_HASH)
     if not user or not password_ok:
+        limiter.record(failure_key, failure_window)
         # same message either way: don't reveal which emails are registered
         raise HTTPException(status.HTTP_401_UNAUTHORIZED, "Invalid email or password")
+
+    limiter.clear(failure_key)   # a correct password wipes earlier mistakes
 
     if not user.is_active:
         raise HTTPException(status.HTTP_403_FORBIDDEN, "This account has been deactivated")

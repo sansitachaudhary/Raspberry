@@ -108,6 +108,7 @@ def add_product_to_pantry(
 ):
     if db.get(Pantry, payload.pantry_id) is None:
         raise HTTPException(status.HTTP_400_BAD_REQUEST, "Pantry does not exist")
+    ps.ensure_can_manage_pantry(db, user, payload.pantry_id)
     product = db.get(Product, payload.product_id)
     if product is None or not product.is_active:
         raise HTTPException(status.HTTP_400_BAD_REQUEST, "Product does not exist or is inactive")
@@ -159,7 +160,7 @@ def update_inventory(
     user: User = Depends(managers),
 ):
     """Price and reorder level only. Quantities change through stock-in / adjust / reconcile."""
-    inventory = inv.lock_inventory(db, inventory_id)
+    inventory = _lock_managed(db, user, inventory_id)
     changes = payload.model_dump(exclude_unset=True)
     for field, value in changes.items():
         if value is None:
