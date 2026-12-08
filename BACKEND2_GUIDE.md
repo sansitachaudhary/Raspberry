@@ -127,11 +127,11 @@ Who can do what:
 
 | Role | Access |
 | --- | --- |
-| `admin` | everything; the only role that can create/deactivate pantries and rotate QR codes |
-| `pantry_manager` | everything else, at every pantry (no per-manager scoping yet) |
-| `attendant` | only at **assigned** pantries: list/view inventory, stock-in, adjust, reconcile, write off expired, batches, movements, and `GET /admin/alerts` (filtered to their pantries). Cannot add products to a pantry, change prices/reorder levels, or touch suppliers, offers and bundles |
+| `admin` | everything, at every pantry. The only role that can create/deactivate pantries, rotate QR codes, change the shared product catalogue, bundles and supplier directory, create campus-wide offers, assign pantry managers, and run `POST /admin/alerts/notify` |
+| `pantry_manager` | only at **assigned** pantries: edit the pantry, its inventory (add products, prices, stock), alerts and restock suggestions, offers for that pantry, restock orders, the order queue and pickup, and assign attendants there. Can read (not change) the catalogue, bundles, suppliers and campus-wide offers |
+| `attendant` | only at **assigned** pantries: list/view inventory, stock-in, adjust, reconcile, write off expired, batches, movements, `GET /admin/alerts`, the order queue and pickup. Cannot add products to a pantry, change prices/reorder levels, or touch suppliers, offers and bundles |
 
-Attendant scoping goes through `pantry_service.attendant_pantry_ids(db, user)`. Until the assignment table exists it returns an empty set, so an attendant sees nothing and gets a 403 everywhere (deny by default).
+Scoping goes through `pantry_service.managed_pantry_ids(db, user)`: `None` for admins (every pantry), otherwise the pantries in `pantry_assignments` for that user. An unassigned manager or attendant sees nothing and gets a 403 everywhere (deny by default). Assign staff at `/admin/pantry-staff` (admins: anyone; managers: attendants at their own pantries). Tests: `tests/test_pantry_staff.py` tries every staff route as a manager from another pantry.
 
 Restock workflow: `requested → approved → ordered → (receive) → partially_received → received`, and `cancelled` is possible at any open step.
 Each delivery line becomes a new batch with its own expiry date.
@@ -158,9 +158,14 @@ There are 13 tests, covering scanning, stock-in, expired stock, adjustments, rec
 3. For promo codes, call `offer_service.compute_discount(offer, subtotal, line_totals)` at order time.
    `/offers/validate` is only a cart preview. For bundles, `offer_service.bundle_available_quantity(db, bundle_id, pantry)`.
 
-4. **Attendant assignment (task 8): done.** `pantry_assignments` links attendants to pantries, admins and pantry
-   managers manage it at `/admin/attendants`, and `attendant_pantry_ids` in `pantry_service.py` reads it, so
-   inventory, alerts, the order queue and pickup all scope themselves. Tests: `tests/test_attendant_assignments.py`.
+4. **Staff assignment (task 8): done.** `pantry_assignments` links pantry managers and attendants to pantries,
+   managed at `/admin/pantry-staff`, and `managed_pantry_ids` in `pantry_service.py` reads it, so every staff
+   route scopes itself (see "Who can do what"). Tests: `tests/test_pantry_staff.py`.
+
+5. **Order cancel / refund (Person 2):** when an order is cancelled or refunded, call
+   `receipt_service.void_receipt(db, order_id)` in the same transaction (with the order row locked). Pickup then
+   refuses the receipt and the student no longer gets its QR. It raises `ReceiptAlreadyCollected` if the goods
+   were already handed over, and does nothing if the order was never paid or was voided before.
 
 **Frontend teammate.**
 - The pantry QR contains `SCP-PANTRY:<token>`. Make sure `src/utils/qrPayload.ts` sends the scanned text as-is to `POST /pantries/scan` (or change `PANTRY_QR_PREFIX`).
@@ -186,7 +191,6 @@ There are 13 tests, covering scanning, stock-in, expired stock, adjustments, rec
 
 ## Not done yet (good next steps)
 
-- **Per-pantry scoping for pantry managers:** a pantry manager can currently manage every pantry. The `pantry_assignments` table could scope managers too, in `managed_pantry_ids` in `pantry_service.py`.
 - **Scheduled alerts:** call `POST /admin/alerts/notify` from a cron job. It's safe to repeat, because it skips alerts that already have an unread notification.
 
 ## Running the frontend against this backend (API mode)
@@ -244,7 +248,7 @@ The frontend has two modes. `mock` (the default) uses the demo data in the brows
 | Order history, receipt | `GET /orders`, `GET /orders/{id}/receipt` (only the student who ordered gets the pickup QR, and only until it is used) |
 | Admin orders, attendant queue | `GET /admin/orders`, `POST /admin/orders/{id}/ready` |
 | Pickup counter (admin "Pickup", attendant "Verify & Handover") | `POST /admin/orders/lookup`, then `POST /admin/orders/pickup` |
-| Admin pantries: Attendants box | `GET /admin/attendants`, `PUT` / `DELETE /admin/attendants/{user_id}/pantries/{pantry_id}` |
+| Admin pantries: Pantry staff box | `GET /admin/pantry-staff`, `PUT` / `DELETE /admin/pantry-staff/{user_id}/pantries/{pantry_id}` |
 
 The code is in `frontend/src/services/api/` (`backend2Api.ts` and `ordersApi.ts` map server data to the frontend's existing types, so pages barely changed), `frontend/src/services/apiClient.ts` and the API branches in `frontend/src/store/useAppStore.ts`.
 
@@ -254,7 +258,8 @@ The code is in `frontend/src/services/api/` (`backend2Api.ts` and `ordersApi.ts`
 - **The counter scans the receipt QR** (`SCP-RECEIPT:<token>`), not the receipt number, so a receipt number read aloud can't be used to collect someone else's order.
 - **Analytics** still use the in-browser demo data.
 - **Student registration and ID verification** are not wired: use the seeded accounts (Person 1's APIs).
-- **Attendants see only the pantries they are assigned to.** Assign them on the admin Pantries page (each pantry card has an Attendants box). The seed assigns the demo attendant to Vivekananda Hostel Pantry; run `python scripts/seed_demo.py` again on an older database to add that assignment.
+- **Pantry managers and attendants see only the pantries they are assigned to.** Assign them on the admin Pantries page (each pantry card has a Pantry staff box). The seed assigns the demo attendant (and the demo manager `meera.manager@campuspantry.demo`, if `seed_verification.py` created it) to Vivekananda Hostel Pantry; run `python scripts/seed_demo.py` again on an older database to add those assignments.
+- **Managers get a 403 when they try to change shared records** (products, bundles, suppliers, campus-wide offers). The admin screens still show those buttons to managers.
 - **Reloading the page signs you out.** The token is kept in memory only, on purpose, not in local storage.
 - **Expiry dates are per batch,** so the admin inventory expiry field is read-only. New stock gets its date from Restock or Fresh Batch.
 - **An offer's discount type** can't be changed after it is created (the update API ignores it).
