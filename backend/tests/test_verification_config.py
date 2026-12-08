@@ -12,10 +12,12 @@ def base_settings(**overrides):
         "DB_USER": "test",
         "DB_PASSWORD": "test",
         "JWT_SECRET_KEY": "test-secret-key",
+        # _env_file=None skips .env, but environment variables still apply (CI sets
+        # EMAIL_DEBUG=true), so pin the default here. A test can still override it.
+        "EMAIL_DEBUG": False,
     }
     values.update(overrides)
     return Settings(_env_file=None, **values)
-
 
 def test_production_rejects_configured_smtp_without_tls():
     with pytest.raises(ValidationError, match="Production SMTP must use SSL or STARTTLS"):
