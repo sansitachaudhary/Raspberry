@@ -206,10 +206,20 @@ def test_verified_student_cannot_upload_again(db, student, upload_dir):
 # ---------- real OCR (skipped if Tesseract isn't installed) ----------
 
 @pytest.mark.skipif(not ocr_available(), reason="Tesseract is not installed")
+
+def load_font(size: int):
+    """Arial on Windows, DejaVu on Linux (CI), else Pillow's built-in font."""
+    for name in ("arial.ttf", "DejaVuSans.ttf"):
+        try:
+            return ImageFont.truetype(name, size)
+        except OSError:
+            continue
+    return ImageFont.load_default(size=size)
+
 def test_ocr_reads_a_generated_card():
     card = Image.new("RGB", (1000, 300), "white")
     draw = ImageDraw.Draw(card)
-    font = ImageFont.truetype("arial.ttf", 40)
+    font = load_font(40)
     draw.text((40, 60), "Name: Rahul Sharma", font=font, fill="black")
     draw.text((40, 160), "Enrollment No: 2026CS123", font=font, fill="black")
 
