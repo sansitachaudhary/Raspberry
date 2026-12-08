@@ -14,7 +14,7 @@ from app.models.user import User
 from app.models.verification_attempt import VerificationAttempt
 from app.services.audit import log_action
 from app.services.email_sender import send_otp_email
-
+from app.services.id_verification import verification_expiry
 
 def _now() -> datetime:
     return datetime.now(timezone.utc)
@@ -121,7 +121,7 @@ def confirm_email_otp(db: Session, user: User, student: Student, code: str) -> N
     student.verification_status = "verified"
     student.verification_method = "institutional_email"
     student.verified_at = now
-    student.verification_valid_until = now + timedelta(days=settings.VERIFICATION_VALID_DAYS)
+    student.verification_valid_until = verification_expiry(db, student)
     student.review_notes = None
 
     db.add(VerificationAttempt(
