@@ -42,8 +42,20 @@ def _lock_pending_attempt(db: Session, attempt_id: int) -> tuple[VerificationAtt
         raise HTTPException(status.HTTP_409_CONFLICT, "This verification attempt is not awaiting review")
 
     student = db.scalar(
-        select(Student).where(Student.student_id == attempt.student_id).with_for_update()
-    )
+    select(Student).where(Student.student_id == attempt.student_id).with_for_update()
+)
+
+    if student is None:
+        raise HTTPException(
+            status.HTTP_404_NOT_FOUND,
+            "Student not found"
+        )
+
+    if student.verification_status != "under_review":
+        raise HTTPException(
+            status.HTTP_409_CONFLICT,
+            "Student verification status has changed. Review is no longer valid.",
+        )
     return attempt, student
 
 

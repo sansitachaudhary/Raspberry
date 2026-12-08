@@ -280,3 +280,65 @@ def test_students_cannot_use_admin_endpoints(db, client, student, upload_dir, mo
                     headers=auth_header(db, "student"))
 
     assert r.status_code == 403
+
+
+def test_admin_can_view_pending_verifications(
+    db, client, student, upload_dir, monkeypatch
+):
+    attempt = pending_attempt(db, student, monkeypatch)
+
+    response = client.get(
+        "/api/v1/admin/verifications/pending",
+        headers=auth_header(db, "admin"),
+    )
+
+    assert response.status_code == 200
+
+    results = response.json()
+    assert len(results) == 1
+    assert results[0]["attempt_id"] == attempt.attempt_id
+    assert results[0]["student_id"] == student.student_id
+    assert results[0]["student_name"] == "Rahul Sharma"
+
+
+def test_student_cannot_view_pending_verifications(db, client):
+    response = client.get(
+        "/api/v1/admin/verifications/pending",
+        headers=auth_header(db, "student"),
+    )
+
+    assert response.status_code == 403
+
+
+def test_student_cannot_access_private_id_document(
+    db, client, student, upload_dir, monkeypatch
+):
+    attempt = pending_attempt(db, student, monkeypatch)
+
+    response = client.get(
+        f"/api/v1/admin/verifications/{attempt.attempt_id}/document",
+        headers=auth_header(db, "student"),
+    )
+
+    assert response.status_code == 403
+def test_admin_cannot_approve_attempt_if_student_status_changed(
+    db, client, student, upload_dir, monkeypatch
+):
+    attempt = pending_attempt(db, student, monkeypatch)
+
+    # Simulate the student being verified through another process.
+    student.verification_status = "verified"
+    db.commit()
+
+    response = client.post(
+        f"/api/v1/admin/verifications/{attempt.attempt_id}/approve",
+        headers=auth_header(db, "admin"),
+    )
+
+    assert response.status_code == 409
+
+    db.refresh(student)
+    db.refresh(attempt)
+
+    assert student.verification_status == "verified"
+    assert attempt.status == "under_review"
