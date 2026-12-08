@@ -170,8 +170,28 @@ def process_payment_webhook(
 ) -> dict:
     """Process a verified payment webhook with duplicate protection."""
 
-    try:
-        # Lock the payment row first.
+    try:       
+        # Read the payment first to identify its related order.
+        payment_info = db.execute(
+            select(Payment).where(
+                Payment.payment_id == payload.payment_id
+            )
+        ).scalar_one_or_none()
+
+        if payment_info is None:
+            raise ValueError("Payment not found")
+
+        # Lock the order first to maintain a consistent lock order.
+        order = db.execute(
+            select(Order)
+            .where(Order.order_id == payment_info.order_id)
+            .with_for_update()
+        ).scalar_one_or_none()
+
+        if order is None:
+            raise ValueError("Order not found")
+
+        # Lock the payment after locking the order.
         payment = db.execute(
             select(Payment)
             .where(Payment.payment_id == payload.payment_id)
@@ -181,7 +201,7 @@ def process_payment_webhook(
         if payment is None:
             raise ValueError("Payment not found")
 
-        # Check the event again after acquiring the payment lock.
+        # Check whether this webhook event was already processed.
         existing_event = db.execute(
             select(PaymentWebhookEvent).where(
                 PaymentWebhookEvent.event_id == payload.event_id

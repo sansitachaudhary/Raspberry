@@ -36,6 +36,8 @@ from app.schemas.payment import PaymentWebhookPayload
 from app.services import inventory_service as inv
 from app.services import receipt_service
 from app.services.order_service import create_order
+from app.models.payment import Payment
+from app.models.refund import Refund
 from app.services.payment_service import (
     create_pending_payment,
     process_payment,
@@ -302,8 +304,61 @@ def test_unpaid_order_cannot_be_marked_ready(db, shop):
     assert res.status_code == 409
     assert _fresh(db, Order, order.order_id).status == "pending"
 
+def test_staff_can_cancel_paid_order_and_release_stock(db, shop):
+    order = _paid_order(db, shop)
+    receipt = _receipt(db, order.order_id)
+
+    with api_as(db, shop.manager) as client:
+        res = client.post(
+            f"{API}/admin/orders/{order.order_id}/cancel"
+        )
+
+    assert res.status_code == 200, res.text
+    assert res.json()["status"] == "cancelled"
+
+   
+
+    payment = db.query(Payment).filter(
+        Payment.order_id == order.order_id
+    ).one()
+
+    refund = db.query(Refund).filter(
+        Refund.payment_id == payment.payment_id
+    ).one()
+
+    assert payment.status == "refunded"
+    assert refund.status == "success"
+    assert refund.transaction_id is not None
+
+    # Receipt must no longer be usable for pickup.
+    assert _fresh(db, Receipt, receipt.receipt_id).redemption_status == "void"
+
+    # Reserved stock must return to available stock.
+    noodles = _fresh(db, Inventory, shop.inv_noodles.inventory_id)
+    juice = _fresh(db, Inventory, shop.inv_juice.inventory_id)
+
+    assert noodles.available_quantity == 10
+    assert noodles.reserved_quantity == 0
+    assert juice.available_quantity == 5
+    assert juice.reserved_quantity == 0
 
 # ---------- Pickup ----------
+def test_staff_cannot_cancel_collected_order(db, shop):
+    with api_as(db, shop.manager) as client:
+        order, receipt = _ready_order(db, shop, client)
+
+        pickup = client.post(
+            f"{API}/admin/orders/pickup",
+            json={"code": receipt.qr_code_token},
+        )
+        assert pickup.status_code == 200
+
+        cancel = client.post(
+            f"{API}/admin/orders/{order.order_id}/cancel"
+        )
+
+    assert cancel.status_code == 409
+    assert _fresh(db, Order, order.order_id).status == "collected"
 
 def _ready_order(db, shop, client, **kwargs):
     order = _paid_order(db, shop, **kwargs)
@@ -441,6 +496,16 @@ def test_unassigned_attendant_sees_no_orders_and_cannot_act(db, shop):
         assert client.post(f"{API}/admin/orders/pickup",
                            json={"code": receipt.qr_code_token}).status_code == 403
 
+def test_unassigned_attendant_cannot_cancel_order(db, shop):
+    order = _paid_order(db, shop)
+
+    with api_as(db, shop.attendant) as client:
+        res = client.post(
+            f"{API}/admin/orders/{order.order_id}/cancel"
+        )
+
+    assert res.status_code == 403
+    assert _fresh(db, Order, order.order_id).status == "confirmed"
 
 def test_students_cannot_use_the_counter(db, shop):
     order = _paid_order(db, shop)
@@ -567,6 +632,55 @@ def test_demo_payment_confirms_order_and_issues_receipt(db, shop, demo_payments)
         receipt = client.get(f"{API}/orders/{order_id}/receipt")
         assert receipt.json()["qr_payload"].startswith("SCP-RECEIPT:")
 
+def test_complete_order_lifecycle(db, shop, demo_payments):
+    # 1. Student places an order.
+    with api_as(db, shop.student_user) as client:
+        placed = client.post(
+            f"{API}/orders",
+            json=_order_body(shop),
+        )
+        assert placed.status_code == 201, placed.text
+
+        order_id = placed.json()["order_id"]
+        assert placed.json()["status"] == "pending"
+
+        # 2. Student completes payment.
+        payment = client.post(
+            f"{API}/orders/{order_id}/pay",
+            json={"payment_method": "upi"},
+        )
+        assert payment.status_code == 200, payment.text
+        assert payment.json()["order"]["status"] == "confirmed"
+
+    # 3. Verify receipt generation.
+    receipt = _receipt(db, order_id)
+    assert receipt is not None
+    assert receipt.redemption_status == "unused"
+
+    # 4. Staff marks the order ready and collects it.
+    with api_as(db, shop.manager) as client:
+        ready = client.post(f"{API}/admin/orders/{order_id}/ready")
+        assert ready.status_code == 200, ready.text
+        assert ready.json()["status"] == "ready"
+
+        pickup = client.post(
+            f"{API}/admin/orders/pickup",
+            json={"code": receipt.qr_code_token},
+        )
+        assert pickup.status_code == 200, pickup.text
+        assert pickup.json()["status"] == "collected"
+
+    # 5. Verify final order and inventory state.
+    assert _fresh(db, Order, order_id).status == "collected"
+    assert _fresh(db, Receipt, receipt.receipt_id).redemption_status == "redeemed"
+
+    noodles = _fresh(db, Inventory, shop.inv_noodles.inventory_id)
+    juice = _fresh(db, Inventory, shop.inv_juice.inventory_id)
+
+    assert noodles.available_quantity == 8
+    assert noodles.reserved_quantity == 0
+    assert juice.available_quantity == 4
+    assert juice.reserved_quantity == 0
 
 def test_failed_demo_payment_leaves_order_pending(db, shop, demo_payments):
     with api_as(db, shop.student_user) as client:

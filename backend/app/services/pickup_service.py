@@ -28,6 +28,8 @@ from app.services import inventory_service as inv
 from app.services import pantry_service as ps
 from app.services.audit import log_action
 from app.services.receipt_service import qr_payload, token_from_scan
+from app.models.inventory_transaction import InventoryTransaction
+from app.services.refund_service import process_refund
 
 OPEN_QUEUE_STATUSES = ("confirmed", "ready")
 
@@ -191,7 +193,135 @@ def mark_ready(db: Session, user: User, order_id: int, ip_address: str | None = 
         raise
     return load_order_view(db, order_id)
 
+def cancel_order_by_staff(
+    db: Session,
+    user: User,
+    order_id: int,
+    ip_address: str | None = None,
+) -> OrderView:
+    """Allow authorised pantry staff to cancel an order before pickup."""
 
+    try:
+        # Lock the order first to prevent concurrent pickup or cancellation.
+        order = _lock_order(db, order_id)
+
+        # Verify that this staff member manages the order's pantry.
+        ps.ensure_can_manage_pantry(db, user, order.pantry_id)
+
+        if order.status not in ("confirmed", "ready"):
+            raise HTTPException(
+                status.HTTP_409_CONFLICT,
+                f"Order cannot be cancelled because its status is {order.status}",
+            )
+
+        # Lock payment records.
+        payments = db.scalars(
+            select(Payment)
+            .where(Payment.order_id == order_id)
+            .order_by(Payment.payment_id)
+            .with_for_update()
+        ).all()
+
+        if any(payment.status == "pending" for payment in payments):
+            raise HTTPException(
+                status.HTTP_409_CONFLICT,
+                "A payment is still pending.",
+            )
+
+        successful_payment = next(
+            (payment for payment in payments if payment.status == "success"),
+            None,
+        )
+
+        # Lock the receipt.
+        receipt = db.execute(
+            select(Receipt)
+            .where(Receipt.order_id == order_id)
+            .with_for_update()
+        ).scalar_one_or_none()
+
+        if receipt and receipt.redemption_status == "redeemed":
+            raise HTTPException(
+                status.HTTP_409_CONFLICT,
+                "This order has already been collected.",
+            )
+
+        # Lock inventory rows in a consistent order.
+        items = order.items
+        product_ids = sorted(item.product_id for item in items)
+
+        inventory_rows = db.scalars(
+            select(Inventory)
+            .where(
+                Inventory.pantry_id == order.pantry_id,
+                Inventory.product_id.in_(product_ids),
+            )
+            .order_by(Inventory.inventory_id)
+            .with_for_update()
+        ).all()
+
+        inventory_by_product = {
+            inventory.product_id: inventory
+            for inventory in inventory_rows
+        }
+
+        for item in items:
+            inventory = inventory_by_product.get(item.product_id)
+
+            if inventory is None or inventory.reserved_quantity < item.quantity:
+                raise HTTPException(
+                    status.HTTP_409_CONFLICT,
+                    f"Reserved stock is insufficient for product {item.product_id}.",
+                )
+
+            inventory.reserved_quantity -= item.quantity
+            inventory.available_quantity += item.quantity
+
+            db.add(
+                InventoryTransaction(
+                    inventory_id=inventory.inventory_id,
+                    transaction_type="reservation_release",
+                    quantity_change=item.quantity,
+                    reference=str(order.order_id),
+                    notes="Stock released after staff cancellation",
+                )
+            )
+
+        if receipt:
+            receipt.redemption_status = "void"
+
+        previous_status = order.status
+        order.status = (
+            "refund_pending" if successful_payment else "cancelled"
+        )
+
+        log_action(
+            db,
+            action="order_cancelled_by_staff",
+            entity_type="order",
+            entity_id=order.order_id,
+            user_id=user.user_id,
+            description=f"Staff cancelled order; previous status={previous_status}",
+            ip_address=ip_address,
+        )
+
+        db.commit()
+
+        # Process refund after cancellation is committed.
+        if successful_payment:
+            process_refund(
+                db=db,
+                payment_id=successful_payment.payment_id,
+                simulate_success=True,
+                user_id=user.user_id,
+                ip_address=ip_address,
+            )
+
+    except Exception:
+        db.rollback()
+        raise
+
+    return load_order_view(db, order_id)
 def _token_or_422(code: str) -> str:
     token = token_from_scan(code)
     if not token:

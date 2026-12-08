@@ -37,3 +37,15 @@ class PaymentWebhookPayload(BaseModel):
     transaction_id: str = Field(min_length=1, max_length=255)
 
     amount: Decimal = Field(gt=0)
+
+class RefundResponse(BaseModel):
+    refund_id: int
+    payment_id: int
+    amount: Decimal
+    status: Literal["pending", "success", "failed"]
+    transaction_id: str | None
+    failure_reason: str | None
+    created_at: datetime | None = None
+    updated_at: datetime | None = None
+
+    model_config = ConfigDict(from_attributes=True)

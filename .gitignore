@@ -39,3 +39,5 @@ htmlcov/
 uploads/
 *.tsbuildinfo
 backend/test_id_card*.png
+backend/sample_college_id.png
+

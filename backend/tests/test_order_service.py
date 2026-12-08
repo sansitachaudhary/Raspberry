@@ -1,31 +1,31 @@
+from concurrent.futures import ThreadPoolExecutor
 from datetime import datetime, timedelta, timezone
-import pytest
-
-from sqlalchemy.orm import Session
-
-from app.database.connection import engine
 from decimal import Decimal
+from threading import Barrier
 from uuid import uuid4
 
-from app.models.user import User
-from app.models.student import Student
-from app.models.university import University
-from app.models.pantry import Pantry
-from app.models.product import Product
-from app.models.inventory import Inventory
+import pytest
+from fastapi import HTTPException
 from sqlalchemy import select
-from app.models.inventory_transaction import InventoryTransaction
-from concurrent.futures import ThreadPoolExecutor
-from threading import Barrier
-
 from sqlalchemy.orm import Session
-from app.database.connection import engine
-from app.database.connection import SessionLocal
+
+from app.database.connection import SessionLocal, engine
+from app.models.inventory import Inventory
+from app.models.inventory_transaction import InventoryTransaction
 from app.models.order import Order
 from app.models.order_item import OrderItem
-from app.services.reservation_service import expire_reservations
-from app.services.payment_service import process_payment
+from app.models.pantry import Pantry
 from app.models.payment import Payment
+from app.models.product import Product
+from app.models.receipt import Receipt
+from app.models.student import Student
+from app.models.university import University
+from app.models.user import User
+from app.services.order_service import create_order
+from app.services.payment_service import process_payment
+from app.services.reservation_service import expire_reservations
+from app.services.student_order_service import cancel_order
+
 @pytest.fixture
 def db():
     """
@@ -123,9 +123,9 @@ def test_order_test_data_creation(order_test_data):
     assert order_test_data["product"].product_id is not None
 
     assert order_test_data["inventory"].available_quantity == 10
-    assert order_test_data["inventory"].reserved_quantity == 0   
+    assert order_test_data["inventory"].reserved_quantity == 0
 
-from app.services.order_service import create_order
+
 def test_create_order_success(db, order_test_data):
     data = order_test_data
 
@@ -143,7 +143,7 @@ def test_create_order_success(db, order_test_data):
                 },
             )()
         ],
-        
+
     )
 
     assert order.order_id is not None
@@ -472,8 +472,190 @@ def test_concurrent_duplicate_order_requests():
             cleanup_db.rollback()
             raise
         finally:
-            cleanup_db.close()
+            cleanup_db.close()  
+                      
+def test_concurrent_orders_cannot_oversell_stock():
+    unique_id = uuid4().hex
+    idempotency_keys = [
+        f"stock-race-{unique_id}-1",
+        f"stock-race-{unique_id}-2",
+    ]
 
+    setup_db = SessionLocal()
+
+    try:
+        university = University(name=f"Stock Race University {unique_id}")
+        setup_db.add(university)
+
+        user = User(
+            name="Stock Race Student",
+            email=f"stock-race-{unique_id}@example.com",
+            password_hash="test-password",
+            role="student",
+        )
+        setup_db.add(user)
+        setup_db.flush()
+
+        student = Student(
+            user_id=user.user_id,
+            university_id=university.university_id,
+            enrollment_number=f"STOCK-RACE-{unique_id}",
+            verification_status="verified",
+        )
+
+        pantry = Pantry(
+            university_id=university.university_id,
+            name="Stock Race Pantry",
+            qr_token=f"stock-race-{unique_id}",
+            is_active=True,
+        )
+
+        product = Product(
+            name=f"Stock Race Product {unique_id}",
+            category="Test",
+            is_active=True,
+        )
+
+        setup_db.add_all([student, pantry, product])
+        setup_db.flush()
+
+        inventory = Inventory(
+            pantry_id=pantry.pantry_id,
+            product_id=product.product_id,
+            selling_price=Decimal("25.00"),
+            available_quantity=2,
+            reserved_quantity=0,
+            reorder_level=0,
+        )
+        setup_db.add(inventory)
+        setup_db.commit()
+
+        student_id = student.student_id
+        pantry_id = pantry.pantry_id
+        product_id = product.product_id
+        inventory_id = inventory.inventory_id
+        user_id = user.user_id
+        university_id = university.university_id
+
+    except Exception:
+        setup_db.rollback()
+        raise
+    finally:
+        setup_db.close()
+
+    barrier = Barrier(2)
+
+    def place_order(idempotency_key):
+        session = SessionLocal()
+
+        try:
+            barrier.wait(timeout=10)
+
+            try:
+                order = create_order(
+                    db=session,
+                    student_id=student_id,
+                    pantry_id=pantry_id,
+                    items=[
+                        type(
+                            "OrderItemInput",
+                            (),
+                            {
+                                "product_id": product_id,
+                                "quantity": 2,
+                            },
+                        )()
+                    ],
+                    idempotency_key=idempotency_key,
+                )
+                return ("success", order.order_id)
+
+            except ValueError:
+                return ("insufficient_stock", None)
+
+        finally:
+            session.close()
+
+    try:
+        with ThreadPoolExecutor(max_workers=2) as executor:
+            futures = [
+                executor.submit(place_order, key)
+                for key in idempotency_keys
+            ]
+            results = [future.result(timeout=30) for future in futures]
+
+        assert sum(result[0] == "success" for result in results) == 1
+        assert sum(result[0] == "insufficient_stock" for result in results) == 1
+
+        verify_db = SessionLocal()
+        try:
+            inventory = verify_db.get(Inventory, inventory_id)
+
+            assert inventory.available_quantity == 0
+            assert inventory.reserved_quantity == 2
+
+            orders = verify_db.query(Order).filter(
+                Order.idempotency_key.in_(idempotency_keys)
+            ).all()
+
+            assert len(orders) == 1
+
+        finally:
+            verify_db.close()
+
+    finally:
+        cleanup_db = SessionLocal()
+        try:
+            orders = cleanup_db.query(Order).filter(
+                Order.idempotency_key.in_(idempotency_keys)
+            ).all()
+
+            order_ids = [order.order_id for order in orders]
+
+            cleanup_db.query(InventoryTransaction).filter(
+                InventoryTransaction.inventory_id == inventory_id
+            ).delete(synchronize_session=False)
+
+            if order_ids:
+                cleanup_db.query(OrderItem).filter(
+                    OrderItem.order_id.in_(order_ids)
+                ).delete(synchronize_session=False)
+
+                cleanup_db.query(Order).filter(
+                    Order.order_id.in_(order_ids)
+                ).delete(synchronize_session=False)
+
+            cleanup_db.query(Inventory).filter(
+                Inventory.inventory_id == inventory_id
+            ).delete(synchronize_session=False)
+
+            cleanup_db.query(Student).filter(
+                Student.student_id == student_id
+            ).delete(synchronize_session=False)
+
+            cleanup_db.query(Pantry).filter(
+                Pantry.pantry_id == pantry_id
+            ).delete(synchronize_session=False)
+
+            cleanup_db.query(Product).filter(
+                Product.product_id == product_id
+            ).delete(synchronize_session=False)
+
+            cleanup_db.query(User).filter(
+                User.user_id == user_id
+            ).delete(synchronize_session=False)
+
+            cleanup_db.query(University).filter(
+                University.university_id == university_id
+            ).delete(synchronize_session=False)
+
+            cleanup_db.commit()
+
+        except Exception:
+            cleanup_db.rollback()
+            raise
+        finally:
+            cleanup_db.close()
 
 def test_expired_reservation_restores_stock(db, order_test_data):
     data = order_test_data
@@ -558,7 +740,7 @@ def test_unexpired_reservation_is_not_released(db, order_test_data):
 
     expired_count = expire_reservations(db)
 
-    
+
 
     db.refresh(data["inventory"])
     db.refresh(order)
@@ -810,3 +992,249 @@ def test_order_cannot_be_paid_twice(db, order_test_data):
     ).scalars().all()
 
     assert len(payments) == 1
+
+def test_cancel_unpaid_order_releases_stock(db, order_test_data):
+    data = order_test_data
+
+    # Create an order with 2 reserved units.
+    order = create_order(
+        db=db,
+        student_id=data["student"].student_id,
+        pantry_id=data["pantry"].pantry_id,
+        items=[
+            type(
+                "OrderItemInput",
+                (),
+                {
+                    "product_id": data["product"].product_id,
+                    "quantity": 2,
+                },
+            )()
+        ],
+    )
+
+    # Cancel the order.
+    result = cancel_order(
+        db=db,
+        student=data["student"],
+        order_id=order.order_id,
+    )
+
+    db.refresh(order)
+    db.refresh(data["inventory"])
+
+    # Verify order status.
+    assert order.status == "cancelled"
+
+    # Verify stock is released.
+    assert data["inventory"].available_quantity == 10
+    assert data["inventory"].reserved_quantity == 0
+
+    # Verify cancellation response.
+    assert result is not None
+
+    # Verify inventory release transaction.
+    transaction = db.execute(
+        select(InventoryTransaction).where(
+            InventoryTransaction.reference == str(order.order_id),
+            InventoryTransaction.transaction_type == "reservation_release",
+        )
+    ).scalar_one()
+
+    assert transaction.quantity_change == 2
+def test_cancel_paid_order_sets_refund_pending(db, order_test_data):
+    data = order_test_data
+
+    order = create_order(
+        db=db,
+        student_id=data["student"].student_id,
+        pantry_id=data["pantry"].pantry_id,
+        items=[
+            type(
+                "OrderItemInput",
+                (),
+                {
+                    "product_id": data["product"].product_id,
+                    "quantity": 2,
+                },
+            )()
+        ],
+    )
+
+    # Complete payment.
+    payment = process_payment(
+        db=db,
+        order_id=order.order_id,
+        payment_method="upi",
+        simulate_success=True,
+    )
+
+    assert payment.status == "success"
+
+    # Cancel the paid order.
+    result = cancel_order(
+        db=db,
+        student=data["student"],
+        order_id=order.order_id,
+    )
+
+    db.refresh(order)
+    db.refresh(data["inventory"])
+
+    receipt = db.execute(
+        select(Receipt).where(Receipt.order_id == order.order_id)
+    ).scalar_one()
+
+    assert order.status == "cancelled"
+    assert payment.status == "refunded"
+    assert receipt.redemption_status == "void"
+
+    from app.models.refund import Refund
+
+    refund = db.execute(
+        select(Refund).where(Refund.payment_id == payment.payment_id)
+    ).scalar_one()
+
+    assert refund.status == "success"
+    assert refund.amount == payment.amount
+    assert refund.transaction_id is not None
+
+    assert data["inventory"].available_quantity == 10
+    assert data["inventory"].reserved_quantity == 0
+
+def test_cancel_order_with_pending_payment_is_rejected(db, order_test_data):
+    data = order_test_data
+
+    order = create_order(
+        db=db,
+        student_id=data["student"].student_id,
+        pantry_id=data["pantry"].pantry_id,
+        items=[
+            type(
+                "OrderItemInput",
+                (),
+                {
+                    "product_id": data["product"].product_id,
+                    "quantity": 2,
+                },
+            )()
+        ],
+    )
+
+    # Create a payment awaiting gateway confirmation.
+    from app.services.payment_service import create_pending_payment
+
+    create_pending_payment(
+        db=db,
+        order_id=order.order_id,
+        payment_method="upi",
+    )
+
+    with pytest.raises(HTTPException) as exc_info:
+        cancel_order(
+            db=db,
+            student=data["student"],
+            order_id=order.order_id,
+        )
+
+    assert exc_info.value.status_code == 409
+
+    db.refresh(order)
+    db.refresh(data["inventory"])
+
+    assert order.status == "pending"
+    assert data["inventory"].available_quantity == 8
+    assert data["inventory"].reserved_quantity == 2
+def test_cancel_collected_order_is_rejected(db, order_test_data):
+    data = order_test_data
+
+    order = create_order(
+        db=db,
+        student_id=data["student"].student_id,
+        pantry_id=data["pantry"].pantry_id,
+        items=[
+            type(
+                "OrderItemInput",
+                (),
+                {
+                    "product_id": data["product"].product_id,
+                    "quantity": 2,
+                },
+            )()
+        ],
+    )
+
+    # Simulate an order that has already been collected.
+    order.status = "collected"
+    db.commit()
+
+    with pytest.raises(HTTPException) as exc_info:
+        cancel_order(
+            db=db,
+            student=data["student"],
+            order_id=order.order_id,
+        )
+
+    assert exc_info.value.status_code == 409
+
+    db.refresh(data["inventory"])
+
+    # Stock must not be released a second time.
+    assert data["inventory"].available_quantity == 8
+    assert data["inventory"].reserved_quantity == 2
+
+def test_student_cannot_cancel_another_students_order(db, order_test_data):
+    data = order_test_data
+
+    order = create_order(
+        db=db,
+        student_id=data["student"].student_id,
+        pantry_id=data["pantry"].pantry_id,
+        items=[
+            type(
+                "OrderItemInput",
+                (),
+                {
+                    "product_id": data["product"].product_id,
+                    "quantity": 2,
+                },
+            )()
+        ],
+    )
+
+    # Create another student.
+    unique_id = uuid4().hex
+
+    another_user = User(
+        name="Another Student",
+        email=f"another-{unique_id}@example.com",
+        password_hash="test-password",
+        role="student",
+    )
+    db.add(another_user)
+    db.flush()
+
+    another_student = Student(
+        user_id=another_user.user_id,
+        university_id=data["student"].university_id,
+        enrollment_number=f"ANOTHER-{unique_id}",
+        verification_status="verified",
+    )
+    db.add(another_student)
+    db.commit()
+
+    with pytest.raises(HTTPException) as exc_info:
+        cancel_order(
+            db=db,
+            student=another_student,
+            order_id=order.order_id,
+        )
+
+    assert exc_info.value.status_code == 404
+
+    db.refresh(order)
+    db.refresh(data["inventory"])
+
+    assert order.status == "pending"
+    assert data["inventory"].available_quantity == 8
+    assert data["inventory"].reserved_quantity == 2

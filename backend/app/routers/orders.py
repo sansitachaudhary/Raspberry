@@ -89,6 +89,20 @@ def pay_demo(
     """Local demo only: settles the payment without a gateway and issues the receipt."""
     return student_orders.pay_demo(db, student, order_id, payload.payment_method, payload.simulate_success)
 
+@router.post("/{order_id}/cancel", response_model=OrderView)
+def cancel_order(
+    order_id: int,
+    request: Request,
+    db: Session = Depends(get_db),
+    student: Student = Depends(get_current_student),
+):
+    """Cancel an order before pickup and release its reserved stock."""
+    return student_orders.cancel_order(
+        db,
+        student,
+        order_id,
+        ip_address=_ip(request),
+    )
 
 @router.get("/{order_id}/receipt", response_model=ReceiptDetail)
 def get_receipt(
@@ -157,3 +171,18 @@ def mark_ready(
     user: User = Depends(counter_staff),
 ):
     return pickups.mark_ready(db, user, order_id, ip_address=_ip(request))
+
+@staff_router.post("/{order_id}/cancel", response_model=OrderView)
+def staff_cancel_order(
+    order_id: int,
+    request: Request,
+    db: Session = Depends(get_db),
+    user: User = Depends(counter_staff),
+):
+    """Allow authorised pantry staff to cancel an order."""
+    return pickups.cancel_order_by_staff(
+        db,
+        user,
+        order_id,
+        ip_address=_ip(request),
+    )
