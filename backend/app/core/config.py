@@ -18,6 +18,15 @@ class Settings(BaseSettings):
     JWT_AUDIENCE: str = "campus-pantry-app"
     ACCESS_TOKEN_EXPIRE_MINUTES: int = 60
 
+
+    
+    # --- Rate limits (per server process) ---
+    RATE_LIMIT_ENABLED: bool = True
+    LOGIN_LIMIT_PER_IP: int = 20            # login attempts per IP per minute
+    LOGIN_FAILURES_PER_EMAIL: int = 5       # wrong passwords per account ...
+    LOGIN_FAILURE_WINDOW_MINUTES: int = 15  # ... in this many minutes
+    REGISTER_LIMIT_PER_IP: int = 20         # sign-ups per IP per hour
+
     # --- Payment webhook security ---
     PAYMENT_WEBHOOK_SECRET: str | None = None
 
